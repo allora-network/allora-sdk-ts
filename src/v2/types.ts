@@ -29,10 +29,44 @@ export interface AlloraAPIClientConfig {
   /**
    * Optional per-HTTP-request deadline in milliseconds.
    * Must be a finite number in `(0, 2^31 - 1]`.
-   * Bounds each underlying `fetch`, not the whole logical client call.
+   * Without `backoff` it bounds the single HTTP request. With `backoff` it
+   * is the total budget for all attempts and waits (Go `http.Client.Timeout`).
    */
   timeoutMs?: number;
+  /**
+   * Opt-in retries with exponential backoff (Go `WithBackoff` /
+   * `WithDefaultBackoff`). Off when omitted. `true` uses
+   * {@link DEFAULT_BACKOFF}; an object overrides individual fields.
+   *
+   * Retries idempotent requests (every client call is a GET) on HTTP 408,
+   * 429 and 5xx, and on transient network errors, up to 5 attempts in
+   * total. Never retries 401, 402, 404 or other 4xx. A positive server
+   * `Retry-After` header (else the body's `retry_after`) replaces the
+   * computed delay, is jittered, and may exceed `maxDelayMs`. With
+   * `timeoutMs`, a wait that would end past the budget is not started.
+   * Caller abort stops retrying at once. When retrying stops, the call
+   * rejects with the same error it would have without retries.
+   */
+  backoff?: BackoffOptions | true;
 }
+
+/** Retry tuning; field names mirror Go `WithBackoff(baseDelay, maxDelay, jitter)`. */
+export interface BackoffOptions {
+  /** First retry delay in ms; doubles each retry. `<= 0` → default (1000). */
+  baseDelayMs?: number;
+  /** Cap on the computed delay in ms (not on server `Retry-After`). `<= 0` → default (30000). */
+  maxDelayMs?: number;
+  /** Jitter fraction: each delay is scaled by a random factor in `[1 - jitter, 1 + jitter)`. Default 0.1; `0` disables. */
+  jitter?: number;
+}
+
+/** Go `WithDefaultBackoff()` values. Attempts are fixed at 5, as in Go. */
+export const DEFAULT_BACKOFF: Readonly<Required<BackoffOptions>> =
+  Object.freeze({
+    baseDelayMs: 1000,
+    maxDelayMs: 30000,
+    jitter: 0.1,
+  });
 
 /**
  * Per-call options (cancellation is request-scoped, not client-scoped).
