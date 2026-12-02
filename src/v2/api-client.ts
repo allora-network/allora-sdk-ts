@@ -484,11 +484,15 @@ export class AlloraAPIClient {
       }
       const retryAfterMs = r.kind === "http" ? r.retryAfterMs : undefined;
       const sleepMs = computeBackoffSleepMs(nextDelayMs, retryAfterMs, bo);
-      // Total budget: never start a wait that would end past the deadline.
-      if (deadline !== undefined && Date.now() + sleepMs > deadline) {
+      // Total budget: never start a wait that would end at/past the deadline,
+      // and recheck after waking in case a timer stall exhausted the budget.
+      if (deadline !== undefined && Date.now() + sleepMs >= deadline) {
         throw r.error;
       }
       await sleepWithSignal(sleepMs, requestSignal);
+      if (deadline !== undefined && Date.now() >= deadline) {
+        throw r.error;
+      }
       nextDelayMs = nextBackoffDelayMs(nextDelayMs, bo);
     }
   }

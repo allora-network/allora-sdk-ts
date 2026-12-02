@@ -574,6 +574,47 @@ describe("AlloraAPIClient retries", () => {
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 
+  it("timeoutMs stops immediately when sleep ends right on the deadline boundary", async () => {
+    mockFetch.mockImplementation(async () =>
+      jsonResponse({ error: "down" }, 503),
+    );
+    const r = settle(
+      makeClient(
+        { baseDelayMs: 1000, jitter: 0 },
+        { timeoutMs: 1000 },
+      ).getAllTopics(),
+    );
+    await advance(0);
+    expect(r.done).toBe(true);
+    expect(r.error).toBeInstanceOf(APIError);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("timeoutMs rechecks deadline after sleep so a stalled timer does not fire past budget", async () => {
+    mockFetch.mockImplementation(async () =>
+      jsonResponse({ error: "down" }, 503),
+    );
+    let now = 1000;
+    const nowSpy = jest.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const r = settle(
+        makeClient(
+          { baseDelayMs: 500, jitter: 0 },
+          { timeoutMs: 2000 },
+        ).getAllTopics(),
+      );
+      await flushIO();
+      // Simulate clock advancing past deadline during the 500ms sleep.
+      now = 3500;
+      await advance(500);
+      expect(r.done).toBe(true);
+      expect(r.error).toBeInstanceOf(APIError);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it("a timeoutMs expiry is not retried", async () => {
     mockFetch.mockImplementation(hangUntilAborted);
     const r = settle(
