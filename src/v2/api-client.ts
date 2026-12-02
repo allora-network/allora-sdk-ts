@@ -170,7 +170,8 @@ export class AlloraAPIClient {
   /**
    * Returns one topic from the catalog (`GET /{network}/topics`). The gateway
    * has no single-topic route, so this scans the catalog list (validating
-   * only the matching row). Makes exactly one HTTP request.
+   * only the matching row). Makes one logical request (a single HTTP GET by
+   * default, or up to 5 attempts when `backoff` is enabled).
    *
    * Rejection contract: invalid `topicID` → {@link ConfigError}; missing
    * catalog id → {@link TopicNotFoundError} (`APIError` subclass with
