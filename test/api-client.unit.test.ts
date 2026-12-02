@@ -233,6 +233,42 @@ describe("AlloraAPIClient Unit Tests", () => {
       const topics = await client.getAllTopics();
       expect(topics).toHaveLength(1);
     });
+
+    it("prefers caller abort over a racing response or error in gatewayGet and getTopic", async () => {
+      const ac = new AbortController();
+      const customReason = new Error("caller cancelled");
+      mockFetch.mockImplementationOnce(async () => {
+        ac.abort(customReason);
+        return jsonResponse({ error: "boom" }, 500);
+      });
+      await expect(client.getTopic(72, { signal: ac.signal })).rejects.toBe(
+        customReason,
+      );
+
+      const ac2 = new AbortController();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(JSON.stringify(mockGatewayTopicsResponse)),
+          );
+          ac2.abort();
+          controller.close();
+        },
+      });
+      mockFetch.mockResolvedValueOnce(new Response(stream, { status: 200 }));
+      await expect(
+        client.getAllTopics({ signal: ac2.signal }),
+      ).rejects.toMatchObject({ name: "AbortError" });
+    });
+
+    it("rejects immediately without calling fetch when signal is already aborted", async () => {
+      const ac = new AbortController();
+      ac.abort();
+      await expect(
+        client.getNetworkInference(72, { signal: ac.signal }),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
   });
 
   describe("getAllTopics", () => {

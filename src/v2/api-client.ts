@@ -153,7 +153,19 @@ export class AlloraAPIClient {
    */
   async getTopic(topicID: number, opts?: AlloraRequestOptions): Promise<Topic> {
     this.requireTopicId(topicID);
-    return this.fetchTopicById(topicID, opts?.signal);
+    const signal = opts?.signal;
+    try {
+      const topic = await this.fetchTopicById(topicID, signal);
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      }
+      return topic;
+    } catch (err) {
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      }
+      throw err;
+    }
   }
 
   /**
@@ -384,7 +396,17 @@ export class AlloraAPIClient {
   ): Promise<T> {
     const url = this.gatewayURL(path, query);
     const { signal, cleanup, abortReason } = this.composeSignal(requestSignal);
+    const throwIfAborted = () => {
+      if (signal?.aborted) {
+        throw this.normalizeAbortError(
+          abortReason() ?? new DOMException("Aborted", "AbortError"),
+          abortReason(),
+          true,
+        );
+      }
+    };
     try {
+      throwIfAborted();
       let response: Response;
       try {
         response = await fetch(url, {
@@ -396,7 +418,11 @@ export class AlloraAPIClient {
           signal,
         });
       } catch (err) {
-        throw this.normalizeAbortError(err, abortReason());
+        throw this.normalizeAbortError(err, abortReason(), signal?.aborted);
+      }
+      if (signal?.aborted) {
+        void response.body?.cancel().catch(() => undefined);
+        throwIfAborted();
       }
 
       // Do not trust content-length for size limits: under compression it is
@@ -407,8 +433,9 @@ export class AlloraAPIClient {
       try {
         bodyText = await this.readBodyLimited(response);
       } catch (err) {
-        throw this.normalizeAbortError(err, abortReason());
+        throw this.normalizeAbortError(err, abortReason(), signal?.aborted);
       }
+      throwIfAborted();
 
       if (response.status !== 200) {
         throw this.httpError(response, bodyText, topicId);
@@ -479,13 +506,20 @@ export class AlloraAPIClient {
     }
   }
 
-  private normalizeAbortError(err: unknown, signalReason?: unknown): unknown {
+  private normalizeAbortError(
+    err: unknown,
+    signalReason?: unknown,
+    aborted?: boolean,
+  ): unknown {
     // Prefer the composed signal reason — some Fetch impls surface a generic
-    // AbortError even when abort(TimeoutError) was used.
+    // AbortError even when abort(TimeoutError) or a custom reason was used.
     if (signalReason instanceof TimeoutError) {
       return signalReason;
     }
     if (signalReason instanceof AlloraAPIError) {
+      return signalReason;
+    }
+    if (aborted && signalReason !== undefined) {
       return signalReason;
     }
     if (err instanceof TimeoutError || err instanceof AlloraAPIError) {
