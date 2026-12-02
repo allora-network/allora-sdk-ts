@@ -638,12 +638,41 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
     });
 
+    it("passes opaque non-numeric cursor through unchanged", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({
+          ...mockHistoricalInferencesResponse,
+          pagination: { limit: 2, next_cursor: null, rows_returned: 1 },
+        }),
+      );
+      await client.getHistoricalInferences(72, {
+        cursor: "opaque-cursor_v2/abc",
+      });
+      expect(mockFetch).toHaveBeenCalledWith(
+        "https://gateway.test/testnet/historical/inference/72?cursor=opaque-cursor_v2%2Fabc",
+        expect.any(Object),
+      );
+    });
+
     it("rejects bad limit / cursor / topicID before fetching", async () => {
       await expect(
         client.getHistoricalInferences(72, { limit: 0 }),
       ).rejects.toBeInstanceOf(ConfigError);
       await expect(
-        client.getHistoricalInferences(72, { cursor: "abc" }),
+        client.getHistoricalInferences(72, { cursor: "" }),
+      ).rejects.toBeInstanceOf(ConfigError);
+      await expect(
+        client.getHistoricalInferences(72, { cursor: "   " }),
+      ).rejects.toBeInstanceOf(ConfigError);
+      await expect(
+        client.getHistoricalInferences(72, {
+          cursor: null as unknown as string,
+        }),
+      ).rejects.toBeInstanceOf(ConfigError);
+      await expect(
+        client.getHistoricalInferences(72, {
+          cursor: 123 as unknown as string,
+        }),
       ).rejects.toBeInstanceOf(ConfigError);
       await expect(client.getHistoricalInferences(-1)).rejects.toBeInstanceOf(
         ConfigError,

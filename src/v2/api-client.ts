@@ -208,10 +208,10 @@ export class AlloraAPIClient {
       }
       query.limit = String(opts.limit);
     }
-    if (opts?.cursor !== undefined && opts.cursor !== null) {
-      if (typeof opts.cursor !== "string" || !/^\d+$/.test(opts.cursor)) {
+    if (opts?.cursor !== undefined) {
+      if (typeof opts.cursor !== "string" || opts.cursor.trim() === "") {
         throw new ConfigError(
-          `cursor must be a next_cursor value from a previous page (got ${JSON.stringify(opts.cursor)})`,
+          `cursor must be a non-empty string (got ${JSON.stringify(opts.cursor)})`,
         );
       }
       query.cursor = opts.cursor;

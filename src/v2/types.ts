@@ -127,8 +127,8 @@ export interface HistoricalInferencesOptions extends AlloraRequestOptions {
   /** Page size (positive integer). Gateway default and maximum apply. */
   limit?: number;
   /**
-   * Opaque page cursor: pass `pagination.next_cursor` from the previous page.
-   * Omit for the newest page.
+   * Opaque page cursor: pass `pagination.next_cursor` from the previous page
+   * (must be a non-empty string when provided). Omit for the newest page.
    */
   cursor?: string;
 }
