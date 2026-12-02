@@ -58,3 +58,8 @@ Query parameters (both optional): `limit` (positive integer page size; the gatew
 ```
 
 `next_cursor` is a string, or `null` on the last page. `combined_value` / `naive_value` follow `metadata.label_names` order.
+
+## Error mapping notes
+
+- On topic-scoped routes (`/inference/{topic_id}` and `/historical/inference/{topic_id}`), HTTP `404` maps to `TopicNotFoundError` only when `body.code === "topic_not_found"`. Other `404` responses (including responses with no `code` field, e.g. invalid network or path errors) remain plain `APIError`.
+- `getTopic(id)` performs a single `GET /{network}/topics` request and throws `TopicNotFoundError` directly if `id` is absent from the catalog.

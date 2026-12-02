@@ -71,7 +71,7 @@ All HTTP errors extend `APIError`, which has `statusCode`, `apiMessage` (the gat
 |--------|-------|
 | 401 | `APIError` (missing or invalid API key) |
 | 402 | `InsufficientBalanceError` (balance too low, e.g. for historical data) |
-| 404 | `TopicNotFoundError` (has `topicId`) on the inference and historical routes when `code` is `topic_not_found` or absent. Other 404s, such as `network_not_enabled` or `invalid_topic_id`, are `APIError` |
+| 404 | `TopicNotFoundError` (has `topicId`) on the inference and historical routes only when `code` is `topic_not_found`. Other 404s (no `code`, or other codes such as `network_not_enabled` or `invalid_topic_id`) are `APIError` |
 | 429 | `RateLimitError` (`retryAfterSeconds` from the `Retry-After` header, else the body's `retry_after`, else `undefined`) |
 | any other non-200 | `APIError` |
 

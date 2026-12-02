@@ -160,11 +160,14 @@ export class AlloraAPIClient {
    * Fetches the latest flat gateway inference payload (`NetworkInference` wire)
    * via `GET /{network}/inference/{topic_id}`.
    *
-   * Rejection contract: invalid `topicID` → {@link ConfigError}; HTTP 404 →
-   * {@link TopicNotFoundError}; other HTTP errors → {@link APIError} subclasses;
-   * caller `opts.signal` cancel → `AbortError` / caller reason; client
-   * `timeoutMs` → {@link TimeoutError}; transport failures surface as the raw
-   * fetch error.
+   * Rejection contract: invalid `topicID` → {@link ConfigError}; HTTP 404 with
+   * `code === "topic_not_found"` → {@link TopicNotFoundError}; other HTTP
+   * errors (including 404 without `code === "topic_not_found"`) →
+   * {@link APIError} subclasses; malformed payload or topic mismatch →
+   * {@link AlloraAPIError}; response exceeding 32 MiB →
+   * {@link ResponseTooLargeError}; caller `opts.signal` cancel → `AbortError`
+   * / caller reason; client `timeoutMs` → {@link TimeoutError}; transport
+   * failures surface as the raw fetch error.
    */
   async getNetworkInference(
     topicID: number,
@@ -183,6 +186,13 @@ export class AlloraAPIClient {
    * last page.
    *
    * Requires account balance: HTTP 402 → {@link InsufficientBalanceError}.
+   * Rejection contract: invalid `topicID` / `limit` / `cursor` →
+   * {@link ConfigError}; HTTP 404 with `code === "topic_not_found"` →
+   * {@link TopicNotFoundError}; other HTTP errors → {@link APIError}
+   * subclasses; malformed payload or topic mismatch → {@link AlloraAPIError};
+   * response exceeding 32 MiB → {@link ResponseTooLargeError}; caller
+   * `opts.signal` cancel → `AbortError` / caller reason; client `timeoutMs` →
+   * {@link TimeoutError}; transport failures surface as the raw fetch error.
    */
   async getHistoricalInferences(
     topicID: number,
@@ -438,14 +448,11 @@ export class AlloraAPIClient {
       case 402:
         return new InsufficientBalanceError(message, body, code);
       case 404:
-        // Only a missing topic is TopicNotFoundError. Other 404 codes
-        // (network_not_enabled, invalid_network, network_not_supported,
-        // invalid_topic_id, ...) stay APIError. No code means an older
-        // gateway, which only sends 404 for unknown topics.
-        if (
-          topicId !== undefined &&
-          (code === undefined || code === "topic_not_found")
-        ) {
+        // Only code === "topic_not_found" on a topic-scoped route means the
+        // topic is missing. Other 404s (no code, network_not_enabled,
+        // invalid_network, network_not_supported, invalid_topic_id, ...)
+        // stay plain APIError.
+        if (topicId !== undefined && code === "topic_not_found") {
           return new TopicNotFoundError(topicId, message, body, code);
         }
         return new APIError(response.status, message, body, code);

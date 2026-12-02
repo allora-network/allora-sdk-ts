@@ -408,14 +408,31 @@ describe("AlloraAPIClient Unit Tests", () => {
       expect(ni.seconds_late).toBe(900);
     });
 
-    it("maps 404 to TopicNotFoundError (an APIError)", async () => {
+    it("maps 404 with code topic_not_found to TopicNotFoundError (an APIError)", async () => {
       mockFetch.mockResolvedValueOnce(
-        jsonResponse({ error: "topic not found" }, 404),
+        jsonResponse(
+          { error: "topic not found", code: "topic_not_found" },
+          404,
+        ),
       );
       const err = await client.getNetworkInference(9999).catch((e) => e);
       expect(err).toBeInstanceOf(TopicNotFoundError);
       expect(err).toBeInstanceOf(APIError);
-      expect(err).toMatchObject({ topicId: 9999, statusCode: 404 });
+      expect(err).toMatchObject({
+        topicId: 9999,
+        statusCode: 404,
+        code: "topic_not_found",
+      });
+    });
+
+    it("keeps 404 without code as plain APIError", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: 'invalid network "offchain"' }, 404),
+      );
+      const err = await client.getNetworkInference(9999).catch((e) => e);
+      expect(err.constructor).toBe(APIError);
+      expect(err).not.toBeInstanceOf(TopicNotFoundError);
+      expect(err).toMatchObject({ statusCode: 404, code: undefined });
     });
 
     it("keeps 503 (unknown topic today) as plain APIError", async () => {
@@ -641,13 +658,26 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
     });
 
-    it("maps 404 to TopicNotFoundError", async () => {
+    it("maps 404 with code topic_not_found to TopicNotFoundError", async () => {
       mockFetch.mockResolvedValueOnce(
-        jsonResponse({ error: "invalid topic_id" }, 404),
+        jsonResponse(
+          { error: "topic not found", code: "topic_not_found" },
+          404,
+        ),
       );
       await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
         TopicNotFoundError,
       );
+    });
+
+    it("keeps 404 without code as plain APIError", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "invalid topic_id" }, 404),
+      );
+      const err = await client.getHistoricalInferences(72).catch((e) => e);
+      expect(err.constructor).toBe(APIError);
+      expect(err).not.toBeInstanceOf(TopicNotFoundError);
+      expect(err).toMatchObject({ statusCode: 404, code: undefined });
     });
   });
 
