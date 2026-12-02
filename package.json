@@ -22,6 +22,13 @@
   },
   "main": "dist/src/v2/index.js",
   "types": "dist/src/v2/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "v2": [
+        "dist/src/v2/index.d.ts"
+      ]
+    }
+  },
   "files": [
     "/dist"
   ],
