@@ -14,7 +14,7 @@ import { BackoffOptions, DEFAULT_BACKOFF } from "./types";
 /** Attempts per call, including the first. Fixed, as in Go (not exposed). */
 export const BACKOFF_MAX_ATTEMPTS = 5;
 
-/** `setTimeout` delay ceiling (2^31 - 1 ms); longer delays fire at once. */
+/** `setTimeout` delay ceiling (2^31 - 1 ms); longer waits are chunked. */
 const MAX_TIMER_MS = 2_147_483_647;
 
 export interface ResolvedBackoff {
@@ -182,13 +182,17 @@ export function nextBackoffDelayMs(
 }
 
 /**
- * Wait `ms`, rejecting at once if `signal` aborts (with its reason, or an
- * `AbortError`).
+ * Wait `ms` (chunking delays above `MAX_TIMER_MS`), rejecting at once if
+ * `signal` aborts (with its reason, or an `AbortError`).
  */
 export function sleepWithSignal(
   ms: number,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (!Number.isFinite(ms)) {
+    return Promise.reject(new ConfigError("sleep duration must be finite"));
+  }
+  const totalMs = Math.max(0, ms);
   return new Promise((resolve, reject) => {
     const abortReason = () =>
       signal?.reason ?? new DOMException("Aborted", "AbortError");
@@ -196,17 +200,38 @@ export function sleepWithSignal(
       reject(abortReason());
       return;
     }
+    let remaining = totalMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      signal?.removeEventListener("abort", onAbort);
+    };
     const onAbort = () => {
-      clearTimeout(timer);
+      cleanup();
       reject(abortReason());
     };
-    const timer = setTimeout(
-      () => {
-        signal?.removeEventListener("abort", onAbort);
+    const scheduleNext = () => {
+      const chunk = Math.min(remaining, MAX_TIMER_MS);
+      remaining -= chunk;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (signal?.aborted) {
+          cleanup();
+          reject(abortReason());
+          return;
+        }
+        if (remaining > 0) {
+          scheduleNext();
+          return;
+        }
+        cleanup();
         resolve();
-      },
-      Math.min(Math.max(0, ms), MAX_TIMER_MS),
-    );
+      }, chunk);
+    };
     signal?.addEventListener("abort", onAbort, { once: true });
+    scheduleNext();
   });
 }

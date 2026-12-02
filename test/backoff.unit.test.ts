@@ -19,6 +19,7 @@ import {
   parseRetryAfterMs,
   ResolvedBackoff,
   resolveBackoff,
+  sleepWithSignal,
 } from "../src/v2/backoff";
 import { mockGatewayTopicsResponse } from "./mockData";
 
@@ -221,6 +222,13 @@ describe("backoff helpers (Go http_backoff.go parity)", () => {
     ).toBeCloseTo(54000);
     // Literal Retry-After: 0 is honored as 0ms rather than falling back.
     expect(computeBackoffSleepMs(2000, 0, c)).toBe(0);
+  });
+
+  it("guards computeBackoffSleepMs against Infinity * 0 = NaN and non-finite inputs", () => {
+    const c = cfg({ jitter: 0 });
+    expect(computeBackoffSleepMs(1000, Infinity, c)).toBe(1000);
+    expect(computeBackoffSleepMs(Infinity, undefined, c)).toBe(0);
+    expect(computeBackoffSleepMs(1000, NaN, c)).toBe(1000);
   });
 
   it("re-exports unified parseRetryAfterMs for HTTP-dates and rejects V8 quirks", () => {
@@ -653,6 +661,43 @@ describe("AlloraAPIClient retries", () => {
     await advance(120000);
     expect(r.done).toBe(true);
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("chunks waits exceeding MAX_TIMER_MS instead of truncating", async () => {
+    const MAX_TIMER_MS = 2_147_483_647;
+    const p = settle(sleepWithSignal(MAX_TIMER_MS + 5000));
+    await jest.advanceTimersByTimeAsync(MAX_TIMER_MS);
+    expect(p.done).toBe(false);
+    await jest.advanceTimersByTimeAsync(4999);
+    expect(p.done).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(p.done).toBe(true);
+    expect(p.error).toBeUndefined();
+  });
+
+  it("removes abort listener explicitly on abort and rejects non-finite waits", async () => {
+    await expect(sleepWithSignal(NaN)).rejects.toBeInstanceOf(ConfigError);
+    await expect(sleepWithSignal(Infinity)).rejects.toBeInstanceOf(ConfigError);
+
+    let listener: (() => void) | undefined;
+    const fakeSignal = {
+      aborted: false,
+      reason: new Error("stop"),
+      addEventListener: jest.fn((_ev: string, fn: () => void) => {
+        listener = fn;
+      }),
+      removeEventListener: jest.fn(),
+    } as unknown as AbortSignal;
+    const p = settle(sleepWithSignal(1000, fakeSignal));
+    (fakeSignal as { aborted: boolean }).aborted = true;
+    listener?.();
+    await flushIO();
+    expect(p.done).toBe(true);
+    expect(p.error).toEqual(new Error("stop"));
+    expect(fakeSignal.removeEventListener).toHaveBeenCalledWith(
+      "abort",
+      listener,
+    );
   });
 
   it("rejects bad backoff config in the constructor", () => {
