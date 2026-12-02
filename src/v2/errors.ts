@@ -45,8 +45,13 @@ export class APIError extends AlloraAPIError {
   readonly statusCode: number;
   readonly body: string;
   readonly apiMessage: string;
+  /**
+   * Machine-readable gateway error code (body field `code`, e.g.
+   * `topic_not_found`); `undefined` when the gateway does not send one.
+   */
+  readonly code: string | undefined;
 
-  constructor(statusCode: number, message = "", body = "") {
+  constructor(statusCode: number, message = "", body = "", code?: string) {
     super(
       message
         ? `API error: status=${statusCode} message=${message}`
@@ -56,6 +61,7 @@ export class APIError extends AlloraAPIError {
     this.statusCode = statusCode;
     this.apiMessage = message;
     this.body = body;
+    this.code = code;
   }
 }
 
@@ -66,8 +72,8 @@ export class APIError extends AlloraAPIError {
 export class TopicNotFoundError extends APIError {
   readonly topicId: number;
 
-  constructor(topicId: number, message = "", body = "") {
-    super(404, message, body);
+  constructor(topicId: number, message = "", body = "", code?: string) {
+    super(404, message, body, code);
     this.message = `topic not found: ${topicId}`;
     this.name = "TopicNotFoundError";
     this.topicId = topicId;
@@ -76,19 +82,27 @@ export class TopicNotFoundError extends APIError {
 
 /** HTTP 402: the API key's account balance is too low for this route. */
 export class InsufficientBalanceError extends APIError {
-  constructor(message = "", body = "") {
-    super(402, message, body);
+  constructor(message = "", body = "", code?: string) {
+    super(402, message, body, code);
     this.name = "InsufficientBalanceError";
   }
 }
 
 /** HTTP 429: rate limited. */
 export class RateLimitError extends APIError {
-  /** Seconds to wait, from the `Retry-After` header; `undefined` if absent. */
+  /**
+   * Seconds to wait: the `Retry-After` header, else the body's
+   * `retry_after`; `undefined` if neither is present.
+   */
   readonly retryAfterSeconds: number | undefined;
 
-  constructor(message = "", body = "", retryAfterSeconds?: number) {
-    super(429, message, body);
+  constructor(
+    message = "",
+    body = "",
+    retryAfterSeconds?: number,
+    code?: string,
+  ) {
+    super(429, message, body, code);
     this.name = "RateLimitError";
     this.retryAfterSeconds = retryAfterSeconds;
   }

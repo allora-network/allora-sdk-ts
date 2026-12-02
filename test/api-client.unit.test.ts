@@ -564,6 +564,97 @@ describe("AlloraAPIClient Unit Tests", () => {
       const err = await client.getNetworkInference(72).catch((e) => e);
       expect(err.constructor).toBe(APIError);
       expect(err.statusCode).toBe(500);
+      expect(err.code).toBeUndefined();
+    });
+
+    it("exposes body code on APIError", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "bad key", code: "invalid_api_key" }, 401),
+      );
+      const err = await client.getAllTopics().catch((e) => e);
+      expect(err.constructor).toBe(APIError);
+      expect(err).toMatchObject({ statusCode: 401, code: "invalid_api_key" });
+    });
+
+    it("exposes code on InsufficientBalanceError", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "low", code: "insufficient_balance" }, 402),
+      );
+      const err = await client.getHistoricalInferences(1).catch((e) => e);
+      expect(err).toBeInstanceOf(InsufficientBalanceError);
+      expect(err.code).toBe("insufficient_balance");
+    });
+
+    it("tolerates non-JSON error bodies", async () => {
+      mockFetch.mockResolvedValueOnce(
+        new Response("<html>bad gateway</html>", { status: 502 }),
+      );
+      const err = await client.getAllTopics().catch((e) => e);
+      expect(err.constructor).toBe(APIError);
+      expect(err).toMatchObject({ statusCode: 502, apiMessage: "" });
+      expect(err.code).toBeUndefined();
+    });
+
+    it("404 + code topic_not_found → TopicNotFoundError (inference and historical)", async () => {
+      const body = { error: "topic not found", code: "topic_not_found" };
+      mockFetch.mockResolvedValueOnce(jsonResponse(body, 404));
+      const e1 = await client.getNetworkInference(72).catch((e) => e);
+      expect(e1).toBeInstanceOf(TopicNotFoundError);
+      expect(e1).toMatchObject({ topicId: 72, code: "topic_not_found" });
+
+      mockFetch.mockResolvedValueOnce(jsonResponse(body, 404));
+      const e2 = await client.getHistoricalInferences(72).catch((e) => e);
+      expect(e2).toBeInstanceOf(TopicNotFoundError);
+    });
+
+    it.each([
+      "network_not_enabled",
+      "invalid_network",
+      "network_not_supported",
+      "invalid_topic_id",
+    ])("404 + code %s stays plain APIError", async (code) => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ error: "x", code }, 404));
+      const e1 = await client.getNetworkInference(72).catch((e) => e);
+      expect(e1.constructor).toBe(APIError);
+      expect(e1).toMatchObject({ statusCode: 404, code });
+
+      mockFetch.mockResolvedValueOnce(jsonResponse({ error: "x", code }, 404));
+      const e2 = await client.getHistoricalInferences(72).catch((e) => e);
+      expect(e2.constructor).toBe(APIError);
+    });
+
+    it("404 + topic_not_found on /topics stays plain APIError", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "x", code: "topic_not_found" }, 404),
+      );
+      const err = await client.getAllTopics().catch((e) => e);
+      expect(err.constructor).toBe(APIError);
+    });
+
+    it("429 falls back to body retry_after when header absent", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse(
+          { error: "rate limited", code: "rate_limited", retry_after: 12 },
+          429,
+        ),
+      );
+      const err = await client.getNetworkInference(72).catch((e) => e);
+      expect(err).toBeInstanceOf(RateLimitError);
+      expect(err).toMatchObject({
+        retryAfterSeconds: 12,
+        code: "rate_limited",
+      });
+    });
+
+    it("429 prefers Retry-After header over body retry_after", async () => {
+      mockFetch.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: "rate limited", retry_after: 12 }),
+          { status: 429, headers: { "Retry-After": "3" } },
+        ),
+      );
+      const err = await client.getNetworkInference(72).catch((e) => e);
+      expect(err.retryAfterSeconds).toBe(3);
     });
   });
 

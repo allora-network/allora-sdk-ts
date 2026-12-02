@@ -456,16 +456,7 @@ export class AlloraAPIClient {
       }
 
       if (response.status !== 200) {
-        let message = "";
-        try {
-          const parsed = JSON.parse(bodyText) as { error?: string };
-          if (parsed && typeof parsed.error === "string") {
-            message = parsed.error;
-          }
-        } catch {
-          // ignore parse errors
-        }
-        throw this.httpError(response, message, bodyText, topicId);
+        throw this.httpError(response, bodyText, topicId);
       }
 
       if (!bodyText) {
@@ -485,26 +476,54 @@ export class AlloraAPIClient {
   /** Map a non-200 gateway response onto the SDK error classes. */
   private httpError(
     response: Response,
-    message: string,
     body: string,
     topicId?: number,
   ): APIError {
+    // Gateway error body: {"error": "...", "code"?: "...", "retry_after"?: n}
+    let parsed: Record<string, unknown> = {};
+    try {
+      const v: unknown = JSON.parse(body);
+      if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+        parsed = v as Record<string, unknown>;
+      }
+    } catch {
+      // non-JSON body: no message / code
+    }
+    const message = typeof parsed.error === "string" ? parsed.error : "";
+    const code =
+      typeof parsed.code === "string" && parsed.code !== ""
+        ? parsed.code
+        : undefined;
+
     switch (response.status) {
       case 402:
-        return new InsufficientBalanceError(message, body);
+        return new InsufficientBalanceError(message, body, code);
       case 404:
-        if (topicId !== undefined) {
-          return new TopicNotFoundError(topicId, message, body);
+        // Only a missing topic is TopicNotFoundError. Other 404 codes
+        // (network_not_enabled, invalid_network, network_not_supported,
+        // invalid_topic_id, ...) stay APIError. No code means an older
+        // gateway, which only sends 404 for unknown topics.
+        if (
+          topicId !== undefined &&
+          (code === undefined || code === "topic_not_found")
+        ) {
+          return new TopicNotFoundError(topicId, message, body, code);
         }
-        return new APIError(response.status, message, body);
-      case 429:
-        return new RateLimitError(
-          message,
-          body,
-          parseRetryAfter(response.headers.get("Retry-After")),
-        );
+        return new APIError(response.status, message, body, code);
+      case 429: {
+        let retryAfter = parseRetryAfter(response.headers.get("Retry-After"));
+        if (
+          retryAfter === undefined &&
+          typeof parsed.retry_after === "number" &&
+          Number.isFinite(parsed.retry_after) &&
+          parsed.retry_after >= 0
+        ) {
+          retryAfter = parsed.retry_after;
+        }
+        return new RateLimitError(message, body, retryAfter, code);
+      }
       default:
-        return new APIError(response.status, message, body);
+        return new APIError(response.status, message, body, code);
     }
   }
 

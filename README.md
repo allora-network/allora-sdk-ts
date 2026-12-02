@@ -65,14 +65,14 @@ Every method takes an optional `{ signal }` (an `AbortSignal`) to cancel that ca
 
 ### Errors
 
-All HTTP errors extend `APIError`, which has `statusCode`, `apiMessage` (the gateway's `error` field) and `body`.
+All HTTP errors extend `APIError`, which has `statusCode`, `apiMessage` (the gateway's `error` field), `code` (the gateway's `code` field, such as `topic_not_found`; `undefined` if not sent) and `body`.
 
 | Status | Error |
 |--------|-------|
 | 401 | `APIError` (missing or invalid API key) |
 | 402 | `InsufficientBalanceError` (balance too low, e.g. for historical data) |
-| 404 | `TopicNotFoundError` (has `topicId`) |
-| 429 | `RateLimitError` (`retryAfterSeconds` from the `Retry-After` header, or `undefined`) |
+| 404 | `TopicNotFoundError` (has `topicId`) on the inference and historical routes when `code` is `topic_not_found` or absent. Other 404s, such as `network_not_enabled` or `invalid_topic_id`, are `APIError` |
+| 429 | `RateLimitError` (`retryAfterSeconds` from the `Retry-After` header, else the body's `retry_after`, else `undefined`) |
 | any other non-200 | `APIError` |
 
 Other failures:
