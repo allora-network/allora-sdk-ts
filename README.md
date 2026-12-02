@@ -59,7 +59,7 @@ try {
 
 `network_inference_normalized` is the human-readable value; `network_inference` is in raw base units.
 
-`getTopic(id)` returns one catalog topic with its latest inference attached as `latest_network_inference` (`null` if the inference request fails with an HTTP error).
+`getTopic(id)` returns one `Topic` from the topics list, or rejects with `TopicNotFoundError` if the id is not in it.
 
 Every method takes an optional `{ signal }` (an `AbortSignal`) to cancel that call. The constructor also takes `timeoutMs` (per HTTP request) and `baseAPIUrl` (or the `ALLORA_API_BASE_URL` env var).
 

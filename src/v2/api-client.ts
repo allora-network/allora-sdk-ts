@@ -24,7 +24,6 @@ import {
   MAX_API_RESPONSE_BYTES,
   NetworkInference,
   Topic,
-  TopicWithInference,
 } from "./types";
 
 const VALID_NETWORKS = new Set<ChainSlug>([
@@ -145,57 +144,16 @@ export class AlloraAPIClient {
   }
 
   /**
-   * Returns one topic from the catalog and best-effort attaches
-   * `latest_network_inference`. The gateway has no single-topic route yet, so
-   * this scans the catalog list (validating only the matching row).
-   *
-   * NOTE: `timeoutMs` bounds each underlying HTTP request, so this method may
-   * take up to ~2× `timeoutMs` in total (catalog scan, then inference attach).
-   *
-   * Best-effort attach: HTTP `APIError` / raw transport failures set
-   * `latest_network_inference` to `null`. Cancel, timeout, config mistakes,
-   * {@link ResponseTooLargeError}, and shape / topic-id mismatches still reject.
+   * Returns one topic from the catalog (`GET /{network}/topics`). The gateway
+   * has no single-topic route, so this scans the catalog list (validating
+   * only the matching row). Makes exactly one HTTP request.
    *
    * Invalid `topicID` → {@link ConfigError}; missing catalog id →
    * {@link TopicNotFoundError}.
    */
-  async getTopic(
-    topicID: number,
-    opts?: AlloraRequestOptions,
-  ): Promise<TopicWithInference> {
+  async getTopic(topicID: number, opts?: AlloraRequestOptions): Promise<Topic> {
     this.requireTopicId(topicID);
-    // Cancellation wins over anything concurrent, at every await boundary.
-    this.throwIfAborted(opts?.signal);
-    let topic: Topic;
-    try {
-      topic = await this.fetchTopicById(topicID, opts?.signal);
-    } catch (err) {
-      if (opts?.signal?.aborted) {
-        throw opts.signal.reason ?? this.abortError();
-      }
-      throw err;
-    }
-    this.throwIfAborted(opts?.signal);
-    try {
-      const inference = await this.getNetworkInference(topicID, opts);
-      return { ...topic, latest_network_inference: inference };
-    } catch (err) {
-      if (opts?.signal?.aborted) {
-        throw opts.signal.reason ?? this.abortError();
-      }
-      // Best-effort: only genuine no-data outcomes resolve to null.
-      // Cancellation, deadlines, configuration, size-cap, and corrupt payloads reject.
-      if (
-        err instanceof TimeoutError ||
-        err instanceof ConfigError ||
-        err instanceof ResponseTooLargeError ||
-        this.isAbortError(err) ||
-        (err instanceof AlloraAPIError && !(err instanceof APIError))
-      ) {
-        throw err;
-      }
-      return { ...topic, latest_network_inference: null };
-    }
+    return this.fetchTopicById(topicID, opts?.signal);
   }
 
   /**
@@ -268,25 +226,6 @@ export class AlloraAPIClient {
       throw new ConfigError(
         `topicID must be a positive integer (got ${JSON.stringify(topicId)})`,
       );
-    }
-  }
-
-  private isAbortError(err: unknown): boolean {
-    return (
-      !!err &&
-      typeof err === "object" &&
-      "name" in err &&
-      (err as { name?: string }).name === "AbortError"
-    );
-  }
-
-  private abortError(): DOMException {
-    return new DOMException("Aborted", "AbortError");
-  }
-
-  private throwIfAborted(signal?: AbortSignal): void {
-    if (signal?.aborted) {
-      throw signal.reason ?? this.abortError();
     }
   }
 

@@ -4,7 +4,6 @@ import { HistoricalInferencesResponse, NetworkInference, Topic } from "./types";
 /**
  * Validate a gateway topic catalog entry.
  * Requires a JSON number positive integer `id`; other wire fields pass through.
- * Strips reserved SDK-only `latest_network_inference` if present on the wire.
  */
 export function assertTopic(data: unknown): Topic {
   if (data === null || typeof data !== "object" || Array.isArray(data)) {
@@ -18,10 +17,7 @@ export function assertTopic(data: unknown): Topic {
       `gateway topic missing valid id (got ${JSON.stringify(raw.id)})`,
     );
   }
-  const topic = { ...(data as Topic), id: raw.id };
-  delete (topic as { latest_network_inference?: unknown })
-    .latest_network_inference;
-  return topic;
+  return { ...(data as Topic), id: raw.id };
 }
 
 /** Structural check: object + positive integer topic_id. */

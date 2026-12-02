@@ -292,44 +292,32 @@ describe("AlloraAPIClient Unit Tests", () => {
   });
 
   describe("getTopic", () => {
-    it("returns catalog topic and attaches latest inference", async () => {
-      mockFetch
-        .mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse))
-        .mockResolvedValueOnce(jsonResponse(mockNetworkInference));
+    it("returns the catalog topic with a single request", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse));
 
       const topic = await client.getTopic(72);
-      expect(topic.id).toBe(72);
-      expect(topic.metadata).toBe("BTC 5min");
-      expect(topic.latest_network_inference?.network_inference_normalized).toBe(
-        "0.00006678",
+      expect(topic).toEqual(mockTopic);
+      expect(topic).not.toHaveProperty("latest_network_inference");
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledWith(
+        "https://gateway.test/testnet/topics",
+        expect.any(Object),
       );
     });
 
-    it("leaves latest_network_inference null when inference HTTP fails", async () => {
-      mockFetch
-        .mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse))
-        .mockResolvedValueOnce(jsonResponse({ error: "billing" }, 402));
-
-      const topic = await client.getTopic(72);
-      expect(topic.latest_network_inference).toBeNull();
-    });
-
     it("ignores malformed sibling catalog rows", async () => {
-      mockFetch
-        .mockResolvedValueOnce(
-          jsonResponse({
-            topics: [
-              mockGatewayTopicsResponse.topics[0],
-              { id: 0 },
-              { id: "abc" },
-            ],
-          }),
-        )
-        .mockResolvedValueOnce(jsonResponse(mockNetworkInference));
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({
+          topics: [
+            mockGatewayTopicsResponse.topics[0],
+            { id: 0 },
+            { id: "abc" },
+          ],
+        }),
+      );
 
       const topic = await client.getTopic(72);
       expect(topic.id).toBe(72);
-      expect(topic.latest_network_inference?.topic_id).toBe(72);
     });
 
     it("rejects a present string-id row as wire fault, not TopicNotFoundError", async () => {
@@ -347,78 +335,16 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
     });
 
-    it("rejects when attached inference topic_id mismatches", async () => {
-      mockFetch
-        .mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse))
-        .mockResolvedValueOnce(
-          jsonResponse({
-            ...mockNetworkInference,
-            topic_id: 999,
-          }),
-        );
-
-      await expect(client.getTopic(72)).rejects.toBeInstanceOf(AlloraAPIError);
-    });
-
-    it("rethrows ResponseTooLargeError during inference attach", async () => {
-      mockFetch
-        .mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse))
-        .mockRejectedValueOnce(
-          new ResponseTooLargeError(MAX_API_RESPONSE_BYTES),
-        );
-
-      await expect(client.getTopic(72)).rejects.toBeInstanceOf(
-        ResponseTooLargeError,
-      );
-    });
-
-    it("prefers abort reason over concurrent inference APIError", async () => {
-      const ac = new AbortController();
-      mockFetch
-        .mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse))
-        .mockImplementationOnce(async () => {
-          ac.abort();
-          return jsonResponse({ error: "boom" }, 500);
-        });
-
-      await expect(
-        client.getTopic(72, { signal: ac.signal }),
-      ).rejects.toMatchObject({
-        name: "AbortError",
-      });
-    });
-
-    it("rethrows caller abort during inference attach", async () => {
-      const ac = new AbortController();
-      mockFetch
-        .mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse))
-        .mockImplementationOnce(() => {
-          ac.abort();
-          return Promise.reject(
-            Object.assign(new Error("aborted"), { name: "AbortError" }),
-          );
-        });
-
-      await expect(
-        client.getTopic(72, { signal: ac.signal }),
-      ).rejects.toMatchObject({
-        name: "AbortError",
-      });
-    });
-
-    it("rethrows TimeoutError during inference attach", async () => {
-      mockFetch
-        .mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse))
-        .mockRejectedValueOnce(new TimeoutError(1));
-
-      await expect(client.getTopic(72)).rejects.toBeInstanceOf(TimeoutError);
-    });
-
     it("throws TopicNotFoundError for unknown id", async () => {
       mockFetch.mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse));
-      await expect(client.getTopic(999)).rejects.toBeInstanceOf(
-        TopicNotFoundError,
-      );
+      const err = await client.getTopic(999).catch((e) => e);
+      expect(err).toBeInstanceOf(TopicNotFoundError);
+      expect(err).toMatchObject({ topicId: 999 });
+    });
+
+    it("rejects non-positive topicID without fetching", async () => {
+      await expect(client.getTopic(0)).rejects.toBeInstanceOf(ConfigError);
+      expect(mockFetch).not.toHaveBeenCalled();
     });
   });
 

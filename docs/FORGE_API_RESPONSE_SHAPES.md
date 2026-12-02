@@ -24,13 +24,7 @@ Envelope: `{ network, count, cached_at, topics: Topic[] }`
 
 Envelope `count` / `cached_at` are informational; the SDK does not paginate and does not assert `count === topics.length`.
 
-### `TopicWithInference` (SDK-only — return type of `getTopic`)
-
-Wire `Topic` fields plus:
-
-| Field                      | Type                                                                            |
-| -------------------------- | ------------------------------------------------------------------------------- |
-| `latest_network_inference` | `NetworkInference \| null` (attached by `getTopic`; absent from `getAllTopics`) |
+`getTopic(id)` returns the matching `Topic` from this list (one request).
 
 ## Network inference — `GET /{network}/inference/{topic_id}`
 
