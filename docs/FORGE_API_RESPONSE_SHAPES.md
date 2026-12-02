@@ -10,17 +10,17 @@ Envelope: `{ network, count, cached_at, topics: Topic[] }`
 
 ### `Topic`
 
-| JSON field                 | Type                   |
-| -------------------------- | ---------------------- |
-| `id`                       | number                 |
-| `creator`                  | string                 |
-| `metadata`                 | string                 |
-| `loss_method`              | string                 |
-| `epoch_last_ended`         | number                 |
-| `epoch_length`             | number                 |
-| `ground_truth_lag`         | number                 |
-| `worker_submission_window` | number                 |
-| `created_at`               | RFC3339 string \| null |
+| JSON field                 | Type                   | Required |
+| -------------------------- | ---------------------- | -------- |
+| `id`                       | number                 | yes      |
+| `creator`                  | string                 | no       |
+| `metadata`                 | string                 | no       |
+| `loss_method`              | string                 | no       |
+| `epoch_last_ended`         | number                 | no       |
+| `epoch_length`             | number                 | no       |
+| `ground_truth_lag`         | number                 | no       |
+| `worker_submission_window` | number                 | no       |
+| `created_at`               | RFC3339 string \| null | no       |
 
 Envelope `count` / `cached_at` are informational; the SDK does not paginate and does not assert `count === topics.length`.
 
