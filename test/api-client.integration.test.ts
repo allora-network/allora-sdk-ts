@@ -2,6 +2,7 @@ import {
   AlloraAPIClient,
   APIError,
   ChainSlug,
+  HistoricalInferencesResponse,
   InsufficientBalanceError,
 } from "../src/v2";
 
@@ -71,25 +72,27 @@ describeIntegration("AlloraAPIClient Integration Tests", () => {
     it(
       "should return a page or InsufficientBalanceError",
       async () => {
+        let page: HistoricalInferencesResponse;
         try {
-          const page = await client.getHistoricalInferences(topicId, {
+          page = await client.getHistoricalInferences(topicId, {
             limit: 5,
           });
-          expect(page.metadata.topic_id).toBe(topicId);
-          expect(Array.isArray(page.inferences)).toBe(true);
-          expect(page.inferences.length).toBeLessThanOrEqual(5);
-          console.log(
-            "historical rows=" +
-              page.pagination.rows_returned +
-              " next_cursor=" +
-              page.pagination.next_cursor,
-          );
         } catch (err) {
           expect(err).toBeInstanceOf(InsufficientBalanceError);
           expect(err).toBeInstanceOf(APIError);
           expect((err as APIError).statusCode).toBe(402);
           console.log("historical: 402 " + (err as APIError).apiMessage);
+          return;
         }
+        expect(page.metadata.topic_id).toBe(topicId);
+        expect(Array.isArray(page.inferences)).toBe(true);
+        expect(page.inferences.length).toBeLessThanOrEqual(5);
+        console.log(
+          "historical rows=" +
+            page.pagination.rows_returned +
+            " next_cursor=" +
+            page.pagination.next_cursor,
+        );
       },
       DEFAULT_TEST_TIMEOUT,
     );
