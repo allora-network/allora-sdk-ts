@@ -476,7 +476,7 @@ export class AlloraAPIClient {
       }
 
       if (!bodyText) {
-        throw new APIError(response.status, "empty response body", "");
+        throw new AlloraAPIError("gateway returned empty response body");
       }
       try {
         return JSON.parse(bodyText) as T;

@@ -359,6 +359,13 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
     });
 
+    it("throws AlloraAPIError (not APIError) on empty 200 body", async () => {
+      mockFetch.mockResolvedValueOnce(new Response("", { status: 200 }));
+      const err = await client.getAllTopics().catch((e) => e);
+      expect(err.constructor).toBe(AlloraAPIError);
+      expect(err).not.toBeInstanceOf(APIError);
+    });
+
     it("throws when topics array is missing", async () => {
       mockFetch.mockResolvedValueOnce(jsonResponse({ network: "testnet" }));
       await expect(client.getAllTopics()).rejects.toBeInstanceOf(
