@@ -12,7 +12,11 @@ export function assertTopic(data: unknown): Topic {
     );
   }
   const raw = data as Record<string, unknown>;
-  if (typeof raw.id !== "number" || !Number.isInteger(raw.id) || raw.id <= 0) {
+  if (
+    typeof raw.id !== "number" ||
+    !Number.isSafeInteger(raw.id) ||
+    raw.id <= 0
+  ) {
     throw new AlloraAPIError(
       `gateway topic missing valid id (got ${JSON.stringify(raw.id)})`,
     );
@@ -31,7 +35,7 @@ export function assertNetworkInference(data: unknown): NetworkInference {
   const ni = data as NetworkInference;
   if (
     typeof ni.topic_id !== "number" ||
-    !Number.isInteger(ni.topic_id) ||
+    !Number.isSafeInteger(ni.topic_id) ||
     ni.topic_id <= 0
   ) {
     throw new AlloraAPIError(

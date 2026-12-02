@@ -311,6 +311,17 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
     });
 
+    it("throws AlloraAPIError for unsafe integer topic ids", async () => {
+      for (const badId of [1e21, Number.MAX_SAFE_INTEGER + 1]) {
+        mockFetch.mockResolvedValueOnce(
+          jsonResponse({ topics: [{ id: badId }] }),
+        );
+        await expect(client.getAllTopics()).rejects.toBeInstanceOf(
+          AlloraAPIError,
+        );
+      }
+    });
+
     it("throws APIError on non-200", async () => {
       mockFetch.mockResolvedValueOnce(
         jsonResponse({ error: "forbidden" }, 403),
@@ -431,11 +442,22 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
     });
 
-    it("rejects non-positive topicID", async () => {
-      await expect(client.getNetworkInference(0)).rejects.toBeInstanceOf(
-        ConfigError,
-      );
+    it("rejects non-positive and unsafe integer topicID", async () => {
+      for (const badId of [0, -1, 1.5, 1e21, Number.MAX_SAFE_INTEGER + 1]) {
+        await expect(client.getNetworkInference(badId)).rejects.toBeInstanceOf(
+          ConfigError,
+        );
+      }
       expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it("rejects unsafe integer topic_id in response", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ ...mockNetworkInference, topic_id: 1e21 }),
+      );
+      await expect(client.getNetworkInference(72)).rejects.toBeInstanceOf(
+        AlloraAPIError,
+      );
     });
 
     it("rejects unexpected 200 shapes", async () => {
@@ -721,6 +743,17 @@ describe("AlloraAPIClient Unit Tests", () => {
       await expect(
         client.getHistoricalInferences(72, { limit: 0 }),
       ).rejects.toBeInstanceOf(ConfigError);
+      await expect(
+        client.getHistoricalInferences(72, { limit: 1e21 }),
+      ).rejects.toBeInstanceOf(ConfigError);
+      await expect(
+        client.getHistoricalInferences(72, {
+          limit: Number.MAX_SAFE_INTEGER + 1,
+        }),
+      ).rejects.toBeInstanceOf(ConfigError);
+      await expect(client.getHistoricalInferences(1e21)).rejects.toBeInstanceOf(
+        ConfigError,
+      );
       await expect(
         client.getHistoricalInferences(72, { cursor: "" }),
       ).rejects.toBeInstanceOf(ConfigError);

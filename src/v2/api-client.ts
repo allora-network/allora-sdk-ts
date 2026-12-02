@@ -219,7 +219,7 @@ export class AlloraAPIClient {
     this.requireTopicId(topicID);
     const query: Record<string, string> = {};
     if (opts?.limit !== undefined) {
-      if (!Number.isInteger(opts.limit) || opts.limit <= 0) {
+      if (!Number.isSafeInteger(opts.limit) || opts.limit <= 0) {
         throw new ConfigError(
           `limit must be a positive integer (got ${JSON.stringify(opts.limit)})`,
         );
@@ -256,7 +256,7 @@ export class AlloraAPIClient {
   }
 
   private requireTopicId(topicId: number): void {
-    if (!Number.isInteger(topicId) || topicId <= 0) {
+    if (!Number.isSafeInteger(topicId) || topicId <= 0) {
       throw new ConfigError(
         `topicID must be a positive integer (got ${JSON.stringify(topicId)})`,
       );
