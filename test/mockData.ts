@@ -43,7 +43,7 @@ export const mockNetworkInference: NetworkInference = {
   timestamp_ms: 1784025644244,
   network_inference: "66781380725120668592",
   network_inference_normalized: "0.00006678",
-  token_decimals: 18,
+  token_decimals: 24,
   is_stale: false,
   confidence_interval_percentiles: ["0.25", "0.75"],
   confidence_interval_percentiles_normalized: ["0.25", "0.75"],
