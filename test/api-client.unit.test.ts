@@ -328,6 +328,24 @@ describe("AlloraAPIClient Unit Tests", () => {
   });
 
   describe("getTopic", () => {
+    it("strips wire-supplied latest_network_inference from returned topics", async () => {
+      const wireTopic = {
+        ...mockGatewayTopicsResponse.topics[0],
+        latest_network_inference: { topic_id: 72 },
+      };
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse({ topics: [wireTopic] }))
+        .mockResolvedValueOnce(jsonResponse({ topics: [wireTopic] }));
+
+      const single = await client.getTopic(72);
+      expect(single).toEqual(mockTopic);
+      expect(single).not.toHaveProperty("latest_network_inference");
+
+      const all = await client.getAllTopics();
+      expect(all).toEqual([mockTopic]);
+      expect(all[0]).not.toHaveProperty("latest_network_inference");
+    });
+
     it("returns the catalog topic with a single request", async () => {
       mockFetch.mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse));
 

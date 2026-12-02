@@ -17,7 +17,10 @@ export function assertTopic(data: unknown): Topic {
       `gateway topic missing valid id (got ${JSON.stringify(raw.id)})`,
     );
   }
-  return { ...(data as Topic), id: raw.id };
+  const topic = { ...(data as Topic), id: raw.id };
+  delete (topic as { latest_network_inference?: unknown })
+    .latest_network_inference;
+  return topic;
 }
 
 /** Structural check: object + positive integer topic_id. */
