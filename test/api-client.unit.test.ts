@@ -334,6 +334,49 @@ describe("AlloraAPIClient Unit Tests", () => {
       ).rejects.toMatchObject({ name: "AbortError" });
       expect(mockFetch).not.toHaveBeenCalled();
     });
+
+    it("rejects with TimeoutError when timeoutMs elapses before fetch resolves", async () => {
+      const timedClient = new AlloraAPIClient({
+        chainSlug: ChainSlug.TESTNET,
+        apiKey: TEST_KEY,
+        baseAPIUrl: "https://gateway.test",
+        timeoutMs: 20,
+      });
+      mockFetch.mockImplementationOnce(
+        (_url: string, init?: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              "abort",
+              () => reject(init.signal?.reason),
+              { once: true },
+            );
+          }),
+      );
+      const err = await timedClient.getAllTopics().catch((e) => e);
+      expect(err).toBeInstanceOf(TimeoutError);
+      expect(err).toMatchObject({ timeoutMs: 20 });
+    });
+
+    it("prefers TimeoutError when fetch resolves after timeoutMs fires", async () => {
+      const timedClient = new AlloraAPIClient({
+        chainSlug: ChainSlug.TESTNET,
+        apiKey: TEST_KEY,
+        baseAPIUrl: "https://gateway.test",
+        timeoutMs: 10,
+      });
+      mockFetch.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(
+              () => resolve(jsonResponse(mockGatewayTopicsResponse)),
+              35,
+            );
+          }),
+      );
+      const err = await timedClient.getAllTopics().catch((e) => e);
+      expect(err).toBeInstanceOf(TimeoutError);
+      expect(err).toMatchObject({ timeoutMs: 10 });
+    });
   });
 
   describe("getAllTopics", () => {
