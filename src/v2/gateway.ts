@@ -35,7 +35,7 @@ export function assertNetworkInference(data: unknown): NetworkInference {
     ni.topic_id <= 0
   ) {
     throw new AlloraAPIError(
-      "gateway inference response missing numeric topic_id",
+      "gateway inference response has a missing or invalid topic_id",
     );
   }
   return ni;
