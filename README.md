@@ -104,7 +104,7 @@ ALLORA_API_BASE_URL=…
 - **API key required:** `apiKey` must start with `forge_sk_` (the embedded shared `UP-…` fallback key has been removed; missing or invalid keys throw `ConfigError` in the constructor).
 - **Removed methods and types:** `getInferenceByTopicID`, `getPriceInference`, `PriceInferenceToken`, `PriceInferenceTimeframe`, `SignatureFormat`, `AlloraTopic`, `AlloraInference`, `AlloraInferenceData`, and `AlloraAPIResponse` have been removed.
 - **Topic & inference shapes:** `getAllTopics()` returns `Topic[]` (`id` instead of `topic_id`), `getTopic(topicID)` returns a single `Topic` from the catalog, `getNetworkInference(topicID)` replaces `getInferenceByTopicID` and returns a flat `NetworkInference` (without the `signature` / `inference_data` wrapper), and `getHistoricalInferences(topicID, opts?)` adds paginated historical data.
-- **Networks & errors:** `ChainSlug` (`MAINNET`, `TESTNET`, `OFFCHAIN`) replaces `ChainID` (now `@deprecated`). Failures throw typed errors extending `AlloraAPIError` (`ConfigError`, `APIError`, `TopicNotFoundError`, `InsufficientBalanceError`, `RateLimitError`, `TimeoutError`, `ResponseTooLargeError`).
+- **Networks & errors:** `ChainSlug` (`MAINNET`, `TESTNET`, `OFFCHAIN`) replaces `ChainID` (now `@deprecated`). SDK-generated errors are typed and extend `AlloraAPIError` (`ConfigError`, `APIError`, `TopicNotFoundError`, `InsufficientBalanceError`, `RateLimitError`, `TimeoutError`, `ResponseTooLargeError`); caller aborts and network failures are not wrapped.
 
 ### Tests
 
