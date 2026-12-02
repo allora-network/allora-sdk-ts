@@ -61,7 +61,7 @@ try {
 
 `getTopic(id)` returns one `Topic` from the topics list, or rejects with `TopicNotFoundError` if the id is not in it.
 
-Every request method takes an optional `{ signal }` (an `AbortSignal`) to cancel that call. The constructor also takes `timeoutMs` (per HTTP request) and `baseAPIUrl` (or the `ALLORA_API_BASE_URL` env var).
+Every request method takes an optional `{ signal }` (an `AbortSignal`) to cancel that call. The constructor also takes `timeoutMs` (per HTTP request by default, or the total call budget across attempts and waits when `backoff` is enabled) and `baseAPIUrl` (or the `ALLORA_API_BASE_URL` env var).
 
 ### Retries
 
@@ -82,8 +82,8 @@ These match the Go SDK's `WithBackoff` / `WithDefaultBackoff`:
 - A call makes at most 5 attempts.
 - It retries HTTP 408, 429 and 5xx, and transient network errors (connection refused or reset, socket closed, socket timeouts). It never retries 401, 402, 404 or other 4xx.
 - The delay starts at `baseDelayMs`, doubles each retry and is capped at `maxDelayMs`. Each delay is multiplied by a random factor in `[1 - jitter, 1 + jitter)`.
-- A positive `Retry-After` header (or else the body's `retry_after`) replaces the computed delay. It is jittered and can exceed `maxDelayMs`.
-- With `timeoutMs`, the whole call (all attempts and waits) must finish within `timeoutMs`. A wait that would end after it is not started.
+- A valid `Retry-After` header (or else the body's `retry_after`, including literal `0`) replaces the computed delay. It is jittered and can exceed `maxDelayMs`.
+- With `timeoutMs`, the whole call (all attempts and waits) must finish within `timeoutMs`. A wait that would end at or past the deadline is not started.
 - Aborting the call's `signal` stops retrying at once.
 - When retrying stops, the call rejects with the same error it would have without retries.
 

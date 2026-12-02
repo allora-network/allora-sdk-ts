@@ -27,7 +27,7 @@ export interface AlloraAPIClientConfig {
    */
   baseAPIUrl?: string;
   /**
-   * Optional per-HTTP-request deadline in milliseconds.
+   * Optional call deadline in milliseconds.
    * Must be a finite number in `(0, 2^31 - 1]`.
    * Without `backoff` it bounds the single HTTP request. With `backoff` it
    * is the total budget for all attempts and waits (Go `http.Client.Timeout`).
@@ -40,12 +40,13 @@ export interface AlloraAPIClientConfig {
    *
    * Retries idempotent requests (every client call is a GET) on HTTP 408,
    * 429 and 5xx, and on transient network errors, up to 5 attempts in
-   * total. Never retries 401, 402, 404 or other 4xx. A positive server
-   * `Retry-After` header (else the body's `retry_after`) replaces the
-   * computed delay, is jittered, and may exceed `maxDelayMs`. With
-   * `timeoutMs`, a wait that would end past the budget is not started.
-   * Caller abort stops retrying at once. When retrying stops, the call
-   * rejects with the same error it would have without retries.
+   * total. Never retries 401, 402, 404 or other 4xx. A valid server
+   * `Retry-After` header (else the body's `retry_after`, including literal
+   * `0`) replaces the computed delay, is jittered, and may exceed
+   * `maxDelayMs`. With `timeoutMs`, a wait that would end at or past the
+   * budget is not started. Caller abort stops retrying at once. When
+   * retrying stops, the call rejects with the same error it would have
+   * without retries.
    */
   backoff?: BackoffOptions | true;
 }
