@@ -482,7 +482,7 @@ export class AlloraAPIClient {
       if (attempt + 1 >= maxAttempts) {
         throw r.error;
       }
-      const retryAfterMs = r.kind === "http" ? (r.retryAfterMs ?? 0) : 0;
+      const retryAfterMs = r.kind === "http" ? r.retryAfterMs : undefined;
       const sleepMs = computeBackoffSleepMs(nextDelayMs, retryAfterMs, bo);
       // Total budget: never start a wait that would end past the deadline.
       if (deadline !== undefined && Date.now() + sleepMs > deadline) {
@@ -600,15 +600,23 @@ export class AlloraAPIClient {
     body: string,
     topicId?: number,
   ): { error: APIError; retryAfterMs: number | undefined } {
-    const error = this.httpErrorClass(response, body, topicId);
-    // Body retry_after only when the header is missing or not positive.
-    let retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"));
-    if (retryAfterMs === undefined || retryAfterMs <= 0) {
-      const s = this.bodyRetryAfterSeconds(body);
-      if (s !== undefined) {
-        retryAfterMs = s * 1000;
-      }
-    }
+    const headerMs = parseRetryAfterMs(response.headers.get("Retry-After"));
+    const bodySeconds =
+      headerMs === undefined ? this.bodyRetryAfterSeconds(body) : undefined;
+    const retryAfterSeconds =
+      headerMs !== undefined ? Math.ceil(headerMs / 1000) : bodySeconds;
+    const retryAfterMs =
+      headerMs !== undefined
+        ? headerMs
+        : bodySeconds !== undefined && Number.isFinite(bodySeconds * 1000)
+          ? bodySeconds * 1000
+          : undefined;
+    const error = this.httpErrorClass(
+      response,
+      body,
+      topicId,
+      retryAfterSeconds,
+    );
     return { error, retryAfterMs };
   }
 
@@ -631,6 +639,7 @@ export class AlloraAPIClient {
     response: Response,
     body: string,
     topicId?: number,
+    retryAfterSeconds?: number,
   ): APIError {
     // Gateway error body: {"error": "...", "code"?: "...", "retry_after"?: n}
     let parsed: Record<string, unknown> = {};
@@ -660,16 +669,8 @@ export class AlloraAPIClient {
           return new TopicNotFoundError(topicId, message, body, code);
         }
         return new APIError(response.status, message, body, code);
-      case 429: {
-        const retryAfterMs = parseRetryAfterMs(
-          response.headers.get("Retry-After"),
-        );
-        const retryAfter =
-          retryAfterMs !== undefined
-            ? Math.ceil(retryAfterMs / 1000)
-            : this.bodyRetryAfterSeconds(body);
-        return new RateLimitError(message, body, retryAfter, code);
-      }
+      case 429:
+        return new RateLimitError(message, body, retryAfterSeconds, code);
       default:
         return new APIError(response.status, message, body, code);
     }

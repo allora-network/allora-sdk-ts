@@ -6,6 +6,9 @@
  * of a server-requested `Retry-After`.
  */
 import { ConfigError, TimeoutError } from "./errors";
+import { parseRetryAfterMs } from "./gateway";
+
+export { parseRetryAfterMs };
 import { BackoffOptions, DEFAULT_BACKOFF } from "./types";
 
 /** Attempts per call, including the first. Fixed, as in Go (not exposed). */
@@ -134,47 +137,35 @@ export function isTransientTransportError(err: unknown, depth = 0): boolean {
 }
 
 /**
- * Go `parseRetryAfter`, in milliseconds: delta-seconds or HTTP-date; 0 when
- * the date is past. `undefined` when absent or unparseable (Go returns 0 for
- * those; `undefined` lets the caller fall back to the body's `retry_after`).
- */
-export function parseRetryAfterMs(value: string | null): number | undefined {
-  const v = value?.trim();
-  if (!v) {
-    return undefined;
-  }
-  if (/^\d+$/.test(v)) {
-    return Number(v) * 1000;
-  }
-  const at = Date.parse(v);
-  if (Number.isNaN(at)) {
-    return undefined;
-  }
-  return Math.max(0, at - Date.now());
-}
-
-/**
- * The sleep before the next attempt (Go `RoundTrip` loop body).
+ * The sleep before the next attempt (Go `RoundTrip` loop body, with literal
+ * `Retry-After: 0` preserved).
  *
  * - Start from `nextDelayMs` (base, doubled after each retry, capped at max).
- * - A server delay `> 0` replaces it.
+ * - A defined non-negative finite `retryAfterMs` (including `0`) replaces it.
  * - Apply jitter: multiply by `max(0, 1 + u * jitter)`, `u` uniform in [-1, 1).
  * - Cap at `maxDelayMs`, except a server-requested delay, which is not capped.
  */
 export function computeBackoffSleepMs(
   nextDelayMs: number,
-  retryAfterMs: number,
+  retryAfterMs: number | undefined,
   cfg: ResolvedBackoff,
   random: () => number = Math.random,
 ): number {
-  let sleep = nextDelayMs;
-  const honorServerDelay = retryAfterMs > 0;
-  if (honorServerDelay) {
-    sleep = retryAfterMs;
+  const honorServerDelay =
+    retryAfterMs !== undefined &&
+    Number.isFinite(retryAfterMs) &&
+    retryAfterMs >= 0;
+  let sleep = honorServerDelay ? retryAfterMs : nextDelayMs;
+  if (!Number.isFinite(sleep) || sleep <= 0) {
+    return 0;
   }
-  if (cfg.jitter > 0) {
+  if (cfg.jitter > 0 && Number.isFinite(cfg.jitter)) {
     const jf = (random() * 2 - 1) * cfg.jitter;
-    sleep = sleep * Math.max(0, 1 + jf);
+    const factor = Math.max(0, 1 + jf);
+    sleep = sleep * factor;
+  }
+  if (!Number.isFinite(sleep) || sleep <= 0) {
+    return 0;
   }
   if (!honorServerDelay && sleep > cfg.maxDelayMs) {
     sleep = cfg.maxDelayMs;

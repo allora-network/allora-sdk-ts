@@ -16,6 +16,7 @@ import {
   isRetryableStatus,
   isTransientTransportError,
   nextBackoffDelayMs,
+  parseRetryAfterMs,
   ResolvedBackoff,
   resolveBackoff,
 } from "../src/v2/backoff";
@@ -163,7 +164,7 @@ describe("backoff helpers (Go http_backoff.go parity)", () => {
     const sleeps: number[] = [];
     let next = c.baseDelayMs;
     for (let i = 0; i < 6; i++) {
-      sleeps.push(computeBackoffSleepMs(next, 0, c));
+      sleeps.push(computeBackoffSleepMs(next, undefined, c));
       next = nextBackoffDelayMs(next, c);
     }
     expect(sleeps).toEqual([1000, 2000, 4000, 8000, 10000, 10000]);
@@ -173,7 +174,7 @@ describe("backoff helpers (Go http_backoff.go parity)", () => {
     expect(
       computeBackoffSleepMs(
         5000,
-        0,
+        undefined,
         cfg({ baseDelayMs: 5000, maxDelayMs: 3000 }),
       ),
     ).toBe(3000);
@@ -181,36 +182,53 @@ describe("backoff helpers (Go http_backoff.go parity)", () => {
 
   it("jitter bounds: factor in [1 - jitter, 1 + jitter)", () => {
     const c = cfg({ jitter: 0.1 });
-    expect(computeBackoffSleepMs(1000, 0, c, () => 0)).toBeCloseTo(900);
-    expect(computeBackoffSleepMs(1000, 0, c, () => 0.5)).toBeCloseTo(1000);
-    expect(computeBackoffSleepMs(1000, 0, c, () => 0.999999)).toBeLessThan(
-      1100,
+    expect(computeBackoffSleepMs(1000, undefined, c, () => 0)).toBeCloseTo(900);
+    expect(computeBackoffSleepMs(1000, undefined, c, () => 0.5)).toBeCloseTo(
+      1000,
     );
-    expect(computeBackoffSleepMs(1000, 0, c, () => 0.999999)).toBeGreaterThan(
-      1099,
-    );
+    expect(
+      computeBackoffSleepMs(1000, undefined, c, () => 0.999999),
+    ).toBeLessThan(1100);
+    expect(
+      computeBackoffSleepMs(1000, undefined, c, () => 0.999999),
+    ).toBeGreaterThan(1099);
     for (let i = 0; i < 1000; i++) {
-      const s = computeBackoffSleepMs(4000, 0, c);
+      const s = computeBackoffSleepMs(4000, undefined, c);
       expect(s).toBeGreaterThanOrEqual(3600);
       expect(s).toBeLessThan(4400);
     }
     // Jitter cannot push the exponential delay past max.
     expect(
-      computeBackoffSleepMs(30000, 0, cfg({ jitter: 0.1 }), () => 0.999999),
+      computeBackoffSleepMs(
+        30000,
+        undefined,
+        cfg({ jitter: 0.1 }),
+        () => 0.999999,
+      ),
     ).toBe(30000);
     // Jitter >= 1 floors the factor at 0 (Go math.Max(0, 1+jf)).
-    expect(computeBackoffSleepMs(1000, 0, cfg({ jitter: 2 }), () => 0)).toBe(0);
+    expect(
+      computeBackoffSleepMs(1000, undefined, cfg({ jitter: 2 }), () => 0),
+    ).toBe(0);
   });
 
-  it("server delay replaces the computed delay and is not capped", () => {
+  it("server delay replaces the computed delay (including literal 0) and is not capped", () => {
     const c = cfg({ maxDelayMs: 30000 });
     expect(computeBackoffSleepMs(1000, 60000, c)).toBe(60000);
     // Jitter still applies to the server delay (Go).
     expect(
       computeBackoffSleepMs(1000, 60000, cfg({ jitter: 0.1 }), () => 0),
     ).toBeCloseTo(54000);
-    // Retry-After: 0 is not honored; the exponential delay is used.
-    expect(computeBackoffSleepMs(2000, 0, c)).toBe(2000);
+    // Literal Retry-After: 0 is honored as 0ms rather than falling back.
+    expect(computeBackoffSleepMs(2000, 0, c)).toBe(0);
+  });
+
+  it("re-exports unified parseRetryAfterMs for HTTP-dates and rejects V8 quirks", () => {
+    const now = Date.UTC(2026, 11, 2, 18, 0, 0);
+    expect(parseRetryAfterMs("0", now)).toBe(0);
+    expect(parseRetryAfterMs("Wed, 02 Dec 2026 18:00:02 GMT", now)).toBe(2000);
+    expect(parseRetryAfterMs("1.5", now)).toBeUndefined();
+    expect(parseRetryAfterMs("9".repeat(400), now)).toBeUndefined();
   });
 });
 
@@ -446,22 +464,57 @@ describe("AlloraAPIClient retries", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to body retry_after when the header is 0", async () => {
+  it("honors literal Retry-After: 0 without falling back to body retry_after or exponential backoff", async () => {
+    mockFetch.mockImplementation(async () =>
+      jsonResponse({ error: "x", retry_after: 4 }, 429, {
+        "Retry-After": "0",
+      }),
+    );
+    const r = settle(
+      makeClient({ baseDelayMs: 5000, jitter: 0 }).getAllTopics(),
+    );
+    for (let i = 0; i < 4; i++) {
+      await advance(1);
+    }
+    expect(r.done).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(5);
+    expect(r.error).toBeInstanceOf(RateLimitError);
+    expect((r.error as RateLimitError).retryAfterSeconds).toBe(0);
+  });
+
+  it("uses unified millisecond Retry-After for sleep and rounded-up seconds for RateLimitError", async () => {
+    jest.setSystemTime(Date.UTC(2026, 11, 2, 18, 0, 0, 400));
     mockFetch
       .mockImplementationOnce(async () =>
-        jsonResponse({ error: "x", retry_after: 4 }, 503, {
-          "Retry-After": "0",
+        jsonResponse({ error: "x" }, 429, {
+          "Retry-After": "Wed, 02 Dec 2026 18:00:02 GMT",
         }),
       )
       .mockImplementationOnce(async () =>
         jsonResponse(mockGatewayTopicsResponse),
       );
     const r = settle(makeClient({ jitter: 0 }).getAllTopics());
-    await advance(3999);
+    await advance(1599);
     expect(mockFetch).toHaveBeenCalledTimes(1);
     await advance(1);
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(r.done).toBe(true);
+    expect(r.error).toBeUndefined();
+
+    mockFetch.mockReset();
+    jest.setSystemTime(Date.UTC(2026, 11, 2, 18, 0, 0, 400));
+    mockFetch.mockImplementationOnce(async () =>
+      jsonResponse({ error: "x" }, 429, {
+        "Retry-After": "Wed, 02 Dec 2026 18:00:02 GMT",
+      }),
+    );
+    const r2 = settle(
+      makeClient({ jitter: 0 }, { timeoutMs: 1000 }).getAllTopics(),
+    );
+    await advance(0);
+    expect(r2.done).toBe(true);
+    expect(r2.error).toBeInstanceOf(RateLimitError);
+    expect((r2.error as RateLimitError).retryAfterSeconds).toBe(2);
   });
 
   const hangUntilAborted = (_url: string, init?: { signal?: AbortSignal }) =>
