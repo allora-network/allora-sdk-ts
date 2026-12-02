@@ -143,6 +143,27 @@ describe("AlloraAPIClient Unit Tests", () => {
       expect(c["baseAPIUrl"]).toBe("http://localhost:8082/");
     });
 
+    it("rejects baseAPIUrl with credentials, query string, or fragment", () => {
+      for (const badBase of [
+        "https://user:pass@gateway.test",
+        "https://user@gateway.test",
+        "https://:pass@gateway.test",
+        "https://gateway.test?foo=bar",
+        "https://gateway.test?",
+        "https://gateway.test#frag",
+        "https://gateway.test#",
+      ]) {
+        let caught: unknown;
+        try {
+          new AlloraAPIClient({ apiKey: TEST_KEY, baseAPIUrl: badBase });
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(ConfigError);
+        expect((caught as Error).message).not.toContain("pass");
+      }
+    });
+
     it("defaults to gateway + mainnet", () => {
       const prev = process.env.ALLORA_API_BASE_URL;
       delete process.env.ALLORA_API_BASE_URL;

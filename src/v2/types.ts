@@ -21,7 +21,8 @@ export interface AlloraAPIClientConfig {
   chainSlug?: ChainSlug;
   /**
    * Forge API Gateway origin override. Must be `https://` (or `http://`
-   * for localhost / 127.0.0.1). When omitted, `ALLORA_API_BASE_URL` is
+   * for localhost / 127.0.0.1 / [::1]) and must not include credentials,
+   * query parameters, or fragments. When omitted, `ALLORA_API_BASE_URL` is
    * read if present, else the public gateway default.
    */
   baseAPIUrl?: string;

@@ -132,6 +132,19 @@ export class AlloraAPIClient {
     } catch {
       throw new ConfigError(`baseAPIUrl is not a valid URL: ${rawBase}`);
     }
+    if (parsed.username || parsed.password) {
+      throw new ConfigError("baseAPIUrl must not include credentials");
+    }
+    if (
+      parsed.search ||
+      parsed.hash ||
+      rawBase.includes("?") ||
+      rawBase.includes("#")
+    ) {
+      throw new ConfigError(
+        "baseAPIUrl must not include a query string or fragment",
+      );
+    }
     const isLocal = LOCAL_HOSTS.has(parsed.hostname);
     if (
       parsed.protocol !== "https:" &&
