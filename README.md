@@ -61,7 +61,7 @@ try {
 
 `getTopic(id)` returns one `Topic` from the topics list, or rejects with `TopicNotFoundError` if the id is not in it.
 
-Every method takes an optional `{ signal }` (an `AbortSignal`) to cancel that call. The constructor also takes `timeoutMs` (per HTTP request) and `baseAPIUrl` (or the `ALLORA_API_BASE_URL` env var).
+Every request method takes an optional `{ signal }` (an `AbortSignal`) to cancel that call. The constructor also takes `timeoutMs` (per HTTP request) and `baseAPIUrl` (or the `ALLORA_API_BASE_URL` env var).
 
 ### Errors
 
@@ -69,7 +69,7 @@ All HTTP errors extend `APIError`, which has `statusCode`, `apiMessage` (the gat
 
 | Status | Error |
 |--------|-------|
-| 401 | `APIError` (missing or invalid API key) |
+| 401 | `APIError` (invalid or rejected API key) |
 | 402 | `InsufficientBalanceError` (balance too low, e.g. for historical data) |
 | 404 | `TopicNotFoundError` (has `topicId`) on the inference and historical routes only when `code` is `topic_not_found`. Other 404s (no `code`, or other codes such as `network_not_enabled` or `invalid_topic_id`) are `APIError` |
 | 429 | `RateLimitError` (`retryAfterSeconds` from the `Retry-After` header, else the body's `retry_after`, else `undefined`) |
@@ -96,6 +96,15 @@ ALLORA_API_KEY=forge_sk_…
 # Optional, used when baseAPIUrl is not passed to the constructor:
 ALLORA_API_BASE_URL=…
 ```
+
+### Upgrading from 0.1.x to 0.2.0
+
+`0.2.0` targets the Forge API Gateway (`https://api.developer.allora.network`) instead of the legacy Upshot API:
+
+- **API key required:** `apiKey` must start with `forge_sk_` (the embedded shared `UP-…` fallback key has been removed; missing or invalid keys throw `ConfigError` in the constructor).
+- **Removed methods and types:** `getInferenceByTopicID`, `getPriceInference`, `PriceInferenceToken`, `PriceInferenceTimeframe`, `SignatureFormat`, `AlloraTopic`, `AlloraInference`, `AlloraInferenceData`, and `AlloraAPIResponse` have been removed.
+- **Topic & inference shapes:** `getAllTopics()` returns `Topic[]` (`id` instead of `topic_id`), `getTopic(topicID)` returns a single `Topic` from the catalog, `getNetworkInference(topicID)` replaces `getInferenceByTopicID` and returns a flat `NetworkInference` (without the `signature` / `inference_data` wrapper), and `getHistoricalInferences(topicID, opts?)` adds paginated historical data.
+- **Networks & errors:** `ChainSlug` (`MAINNET`, `TESTNET`, `OFFCHAIN`) replaces `ChainID` (now `@deprecated`). Failures throw typed errors extending `AlloraAPIError` (`ConfigError`, `APIError`, `TopicNotFoundError`, `InsufficientBalanceError`, `RateLimitError`, `TimeoutError`, `ResponseTooLargeError`).
 
 ### Tests
 
