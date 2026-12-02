@@ -461,7 +461,7 @@ export class AlloraAPIClient {
       if (r.kind === "ok") {
         return r.data;
       }
-      if (r.kind === "fatal" || !bo) {
+      if (r.kind === "fatal" || r.error instanceof TimeoutError || !bo) {
         throw r.error;
       }
       // A non-retryable status is returned as-is (Go checks this first).
@@ -525,8 +525,8 @@ export class AlloraAPIClient {
         true,
       );
     try {
-      if (signal?.aborted) {
-        return { kind: "transport", error: abortedError() };
+      if (signal?.aborted || abortReason() instanceof TimeoutError) {
+        return { kind: "fatal", error: abortedError() };
       }
       let response: Response;
       try {
@@ -544,9 +544,9 @@ export class AlloraAPIClient {
           error: this.normalizeAbortError(err, abortReason(), signal?.aborted),
         };
       }
-      if (signal?.aborted) {
+      if (signal?.aborted || abortReason() instanceof TimeoutError) {
         void response.body?.cancel().catch(() => undefined);
-        return { kind: "transport", error: abortedError() };
+        return { kind: "fatal", error: abortedError() };
       }
 
       // Do not trust content-length for size limits: under compression it is
@@ -562,7 +562,7 @@ export class AlloraAPIClient {
           error: this.normalizeAbortError(err, abortReason(), signal?.aborted),
         };
       }
-      if (signal?.aborted) {
+      if (signal?.aborted || abortReason() instanceof TimeoutError) {
         return { kind: "fatal", error: abortedError() };
       }
 

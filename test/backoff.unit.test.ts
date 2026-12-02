@@ -548,4 +548,51 @@ describe("AlloraAPIClient retries", () => {
       makeClient({ maxDelayMs: Infinity } as BackoffOptions),
     ).toThrow(ConfigError);
   });
+
+  it("same-turn timeout race throws TimeoutError instead of a racing 503", async () => {
+    jest.useRealTimers();
+    // Fixed-clock same-turn race: composeSignal and fetch both schedule 20ms timers
+    // in the same event-loop turn while Date.now() does not advance past deadline.
+    const nowSpy = jest.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+      mockFetch.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve(jsonResponse({ error: "down" }, 503)), 20);
+          }),
+      );
+      const err = await makeClient(
+        { baseDelayMs: 20, jitter: 0 },
+        { timeoutMs: 20 },
+      )
+        .getAllTopics()
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(TimeoutError);
+      expect((err as TimeoutError).timeoutMs).toBe(20);
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    // Real-timer race across retry + deadline boundary.
+    for (let i = 0; i < 5; i++) {
+      let attempt = 0;
+      mockFetch.mockImplementation(() => {
+        attempt++;
+        if (attempt === 1) {
+          return Promise.resolve(jsonResponse({ error: "down" }, 503));
+        }
+        return new Promise((resolve) => {
+          setTimeout(() => resolve(jsonResponse({ error: "down" }, 503)), 20);
+        });
+      });
+      const err = await makeClient(
+        { baseDelayMs: 20, jitter: 0 },
+        { timeoutMs: 40 },
+      )
+        .getAllTopics()
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(TimeoutError);
+      expect((err as TimeoutError).timeoutMs).toBe(40);
+    }
+  });
 });
