@@ -64,12 +64,21 @@ export class AlloraAPIClient {
   private readonly timeoutMs: number | undefined;
 
   constructor(config: AlloraAPIClientConfig) {
-    const apiKey = config.apiKey?.trim() ?? "";
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new ConfigError("AlloraAPIClient config must be an object");
+    }
+    if (typeof config.apiKey !== "string") {
+      throw new ConfigError("ALLORA_API_KEY is required (forge_sk_…)");
+    }
+    const apiKey = config.apiKey.trim();
     if (!apiKey) {
       throw new ConfigError("ALLORA_API_KEY is required (forge_sk_…)");
     }
     if (!apiKey.startsWith(FORGE_API_KEY_PREFIX)) {
       throw new ConfigError(`API key must start with ${FORGE_API_KEY_PREFIX}`);
+    }
+    if (/[^\x21-\x7e]/.test(apiKey)) {
+      throw new ConfigError("API key contains invalid or control characters");
     }
 
     const network = config.chainSlug ?? ChainSlug.MAINNET;
@@ -102,6 +111,12 @@ export class AlloraAPIClient {
       this.timeoutMs = undefined;
     }
 
+    if (
+      config.baseAPIUrl !== undefined &&
+      typeof config.baseAPIUrl !== "string"
+    ) {
+      throw new ConfigError("baseAPIUrl must be a string");
+    }
     const envBase =
       typeof process !== "undefined"
         ? process.env.ALLORA_API_BASE_URL

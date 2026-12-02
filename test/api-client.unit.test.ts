@@ -76,6 +76,49 @@ describe("AlloraAPIClient Unit Tests", () => {
       ).toThrow(/forge_sk_/);
     });
 
+    it("rejects non-string apiKey and baseAPIUrl with ConfigError", () => {
+      expect(
+        () => new AlloraAPIClient(null as unknown as { apiKey: string }),
+      ).toThrow(ConfigError);
+      for (const badKey of [123, {}, true, null]) {
+        expect(
+          () =>
+            new AlloraAPIClient({
+              apiKey: badKey as unknown as string,
+            }),
+        ).toThrow(ConfigError);
+      }
+      for (const badBase of [123, {}, true, null]) {
+        expect(
+          () =>
+            new AlloraAPIClient({
+              apiKey: TEST_KEY,
+              baseAPIUrl: badBase as unknown as string,
+            }),
+        ).toThrow(ConfigError);
+      }
+    });
+
+    it("rejects CR/LF/NUL/control characters in apiKey without echoing the key", () => {
+      for (const badKey of [
+        "forge_sk_secret\r\nInjected: 1",
+        "forge_sk_secret\nbar",
+        "forge_sk_secret\0bar",
+        "forge_sk_secret\tbar",
+        "forge_sk_secret\u007fbar",
+        "forge_sk_…",
+      ]) {
+        let caught: unknown;
+        try {
+          new AlloraAPIClient({ apiKey: badKey });
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(ConfigError);
+        expect((caught as Error).message).not.toContain("forge_sk_");
+      }
+    });
+
     it("rejects empty baseAPIUrl", () => {
       expect(
         () => new AlloraAPIClient({ apiKey: TEST_KEY, baseAPIUrl: "   " }),
