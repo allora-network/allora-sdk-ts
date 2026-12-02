@@ -148,8 +148,14 @@ export class AlloraAPIClient {
    * has no single-topic route, so this scans the catalog list (validating
    * only the matching row). Makes exactly one HTTP request.
    *
-   * Invalid `topicID` → {@link ConfigError}; missing catalog id →
-   * {@link TopicNotFoundError}.
+   * Rejection contract: invalid `topicID` → {@link ConfigError}; missing
+   * catalog id → {@link TopicNotFoundError} (`APIError` subclass with
+   * `statusCode: 404`); present entry with a non-numeric `id` or malformed
+   * envelope/row → {@link AlloraAPIError}; non-200 HTTP → {@link APIError}
+   * subclasses; response exceeding 32 MiB → {@link ResponseTooLargeError};
+   * caller `opts.signal` cancel → `AbortError` / caller reason; client
+   * `timeoutMs` → {@link TimeoutError}; transport failures surface as the
+   * raw fetch error.
    */
   async getTopic(topicID: number, opts?: AlloraRequestOptions): Promise<Topic> {
     this.requireTopicId(topicID);
