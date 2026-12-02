@@ -84,20 +84,17 @@ export function assertHistoricalInferences(
       "gateway historical response has a missing or invalid metadata.topic_id",
     );
   }
-  if (meta.network !== undefined && typeof meta.network !== "string") {
+  if (typeof meta.network !== "string") {
     throw new AlloraAPIError(
       "gateway historical response metadata.network must be a string",
     );
   }
-  if (meta.label_names !== undefined && !isStringArray(meta.label_names)) {
+  if (!isStringArray(meta.label_names)) {
     throw new AlloraAPIError(
       "gateway historical response metadata.label_names must be a string array",
     );
   }
-  if (
-    meta.outlier_resistant !== undefined &&
-    typeof meta.outlier_resistant !== "boolean"
-  ) {
+  if (typeof meta.outlier_resistant !== "boolean") {
     throw new AlloraAPIError(
       "gateway historical response metadata.outlier_resistant must be a boolean",
     );

@@ -998,6 +998,31 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
     });
 
+    it("rejects missing or invalid required historical metadata fields", async () => {
+      for (const badMetadata of [
+        { topic_id: 72, label_names: ["y"], outlier_resistant: true },
+        { network: "testnet", topic_id: 72, outlier_resistant: true },
+        { network: "testnet", topic_id: 72, label_names: ["y"] },
+        { ...mockHistoricalInferencesResponse.metadata, network: 123 },
+        { ...mockHistoricalInferencesResponse.metadata, label_names: "y" },
+        { ...mockHistoricalInferencesResponse.metadata, label_names: [1] },
+        {
+          ...mockHistoricalInferencesResponse.metadata,
+          outlier_resistant: "true",
+        },
+      ]) {
+        mockFetch.mockResolvedValueOnce(
+          jsonResponse({
+            ...mockHistoricalInferencesResponse,
+            metadata: badMetadata,
+          }),
+        );
+        await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
+          AlloraAPIError,
+        );
+      }
+    });
+
     it("accepts omitted pagination.next_cursor", async () => {
       mockFetch.mockResolvedValueOnce(
         jsonResponse({
