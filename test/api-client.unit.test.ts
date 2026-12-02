@@ -310,20 +310,32 @@ describe("AlloraAPIClient Unit Tests", () => {
         customReason,
       );
 
+      mockFetch.mockClear();
       const ac2 = new AbortController();
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(
-            new TextEncoder().encode(JSON.stringify(mockGatewayTopicsResponse)),
-          );
-          ac2.abort();
-          controller.close();
-        },
+      let pulled = false;
+      mockFetch.mockImplementationOnce(async () => {
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              pulled = true;
+              controller.enqueue(
+                new TextEncoder().encode(
+                  JSON.stringify(mockGatewayTopicsResponse),
+                ),
+              );
+              ac2.abort();
+              controller.close();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(stream, { status: 200 });
       });
-      mockFetch.mockResolvedValueOnce(new Response(stream, { status: 200 }));
       await expect(
         client.getAllTopics({ signal: ac2.signal }),
       ).rejects.toMatchObject({ name: "AbortError" });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(pulled).toBe(true);
     });
 
     it("rejects immediately without calling fetch when signal is already aborted", async () => {
