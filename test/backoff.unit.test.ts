@@ -111,7 +111,7 @@ describe("backoff helpers (Go http_backoff.go parity)", () => {
     for (const s of [408, 429, 500, 502, 503, 504, 599]) {
       expect(isRetryableStatus(s)).toBe(true);
     }
-    for (const s of [200, 400, 401, 402, 403, 404, 409, 422]) {
+    for (const s of [200, 400, 401, 402, 403, 404, 409, 422, 600, 601]) {
       expect(isRetryableStatus(s)).toBe(false);
     }
   });
@@ -391,7 +391,7 @@ describe("AlloraAPIClient retries", () => {
     [404, APIError, undefined],
     [404, TopicNotFoundError, "topic_not_found"],
     [400, APIError, undefined],
-  ])("never retries %i (code=%s)", async (status, cls, code) => {
+  ])("never retries %i", async (status, cls, code) => {
     mockFetch.mockImplementation(async () =>
       jsonResponse(code ? { error: "no", code } : { error: "no" }, status),
     );
@@ -399,6 +399,24 @@ describe("AlloraAPIClient retries", () => {
     await advance(120000);
     expect(r.done).toBe(true);
     expect(r.error).toBeInstanceOf(cls);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("never retries status 600", async () => {
+    mockFetch.mockImplementation(
+      async () =>
+        ({
+          status: 600,
+          headers: new Headers(),
+          body: null,
+          text: async () => JSON.stringify({ error: "weird" }),
+        }) as unknown as Response,
+    );
+    const r = settle(makeClient(true).getAllTopics());
+    await advance(120000);
+    expect(r.done).toBe(true);
+    expect(r.error).toBeInstanceOf(APIError);
+    expect((r.error as APIError).statusCode).toBe(600);
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 

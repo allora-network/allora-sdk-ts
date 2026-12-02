@@ -82,7 +82,7 @@ export function isRetryableStatus(code: number): boolean {
   if (code === 429 || code === 408) {
     return true;
   }
-  return code >= 500;
+  return code >= 500 && code < 600;
 }
 
 /**
