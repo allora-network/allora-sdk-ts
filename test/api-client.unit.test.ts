@@ -656,6 +656,69 @@ describe("AlloraAPIClient Unit Tests", () => {
       await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
         AlloraAPIError,
       );
+
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ metadata: {}, inferences: [], pagination: {} }),
+      );
+      await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
+        AlloraAPIError,
+      );
+
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({
+          ...mockHistoricalInferencesResponse,
+          pagination: { limit: "2", next_cursor: null, rows_returned: 0 },
+        }),
+      );
+      await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
+        AlloraAPIError,
+      );
+
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({
+          ...mockHistoricalInferencesResponse,
+          pagination: { limit: 2, next_cursor: 1000, rows_returned: 2 },
+        }),
+      );
+      await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
+        AlloraAPIError,
+      );
+
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({
+          ...mockHistoricalInferencesResponse,
+          inferences: [{ timestamp_utc: "2026-01-01T00:00:00Z" }],
+        }),
+      );
+      await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
+        AlloraAPIError,
+      );
+    });
+
+    it("accepts omitted pagination.next_cursor", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({
+          ...mockHistoricalInferencesResponse,
+          pagination: { limit: 2, rows_returned: 2 },
+        }),
+      );
+      const page = await client.getHistoricalInferences(72);
+      expect(page.metadata.topic_id).toBe(72);
+    });
+
+    it("rejects when historical metadata.topic_id does not match the request", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({
+          ...mockHistoricalInferencesResponse,
+          metadata: {
+            ...mockHistoricalInferencesResponse.metadata,
+            topic_id: 999,
+          },
+        }),
+      );
+      await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
+        AlloraAPIError,
+      );
     });
 
     it("maps 404 with code topic_not_found to TopicNotFoundError", async () => {

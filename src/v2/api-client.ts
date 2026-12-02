@@ -223,7 +223,13 @@ export class AlloraAPIClient {
       opts?.signal,
       topicID,
     );
-    return assertHistoricalInferences(data);
+    const page = assertHistoricalInferences(data);
+    if (page.metadata.topic_id !== topicID) {
+      throw new AlloraAPIError(
+        `gateway historical topic_id ${page.metadata.topic_id} does not match requested ${topicID}`,
+      );
+    }
+    return page;
   }
 
   /** Build a gateway URL for an endpoint (kept for back-compat). */

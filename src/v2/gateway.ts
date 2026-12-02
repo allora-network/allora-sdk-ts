@@ -38,24 +38,103 @@ export function assertNetworkInference(data: unknown): NetworkInference {
   return ni;
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((item) => typeof item === "string");
+}
+
+function isSafeNonNegativeInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+}
+
 /** Structural check for the historical inference page envelope. */
 export function assertHistoricalInferences(
   data: unknown,
 ): HistoricalInferencesResponse {
-  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+  if (!isPlainObject(data)) {
     throw new AlloraAPIError("gateway historical response is not an object");
   }
-  const raw = data as Record<string, unknown>;
-  const isObject = (v: unknown) =>
-    v !== null && typeof v === "object" && !Array.isArray(v);
   if (
-    !isObject(raw.metadata) ||
-    !Array.isArray(raw.inferences) ||
-    !isObject(raw.pagination)
+    !isPlainObject(data.metadata) ||
+    !Array.isArray(data.inferences) ||
+    !isPlainObject(data.pagination)
   ) {
     throw new AlloraAPIError(
       "gateway historical response missing metadata, inferences or pagination",
     );
   }
-  return data as HistoricalInferencesResponse;
+
+  const meta = data.metadata;
+  if (
+    typeof meta.topic_id !== "number" ||
+    !Number.isSafeInteger(meta.topic_id) ||
+    meta.topic_id <= 0
+  ) {
+    throw new AlloraAPIError(
+      "gateway historical response has a missing or invalid metadata.topic_id",
+    );
+  }
+  if (meta.network !== undefined && typeof meta.network !== "string") {
+    throw new AlloraAPIError(
+      "gateway historical response metadata.network must be a string",
+    );
+  }
+  if (meta.label_names !== undefined && !isStringArray(meta.label_names)) {
+    throw new AlloraAPIError(
+      "gateway historical response metadata.label_names must be a string array",
+    );
+  }
+  if (
+    meta.outlier_resistant !== undefined &&
+    typeof meta.outlier_resistant !== "boolean"
+  ) {
+    throw new AlloraAPIError(
+      "gateway historical response metadata.outlier_resistant must be a boolean",
+    );
+  }
+
+  const pag = data.pagination;
+  if (!isSafeNonNegativeInt(pag.limit)) {
+    throw new AlloraAPIError(
+      "gateway historical response has invalid pagination.limit",
+    );
+  }
+  if (!isSafeNonNegativeInt(pag.rows_returned)) {
+    throw new AlloraAPIError(
+      "gateway historical response has invalid pagination.rows_returned",
+    );
+  }
+  if (
+    pag.next_cursor !== undefined &&
+    pag.next_cursor !== null &&
+    typeof pag.next_cursor !== "string"
+  ) {
+    throw new AlloraAPIError(
+      "gateway historical response has invalid pagination.next_cursor",
+    );
+  }
+
+  for (const row of data.inferences) {
+    if (!isPlainObject(row)) {
+      throw new AlloraAPIError(
+        "gateway historical inference entry is not an object",
+      );
+    }
+    if (
+      typeof row.timestamp_utc !== "string" ||
+      !isSafeNonNegativeInt(row.height_tx) ||
+      !isSafeNonNegativeInt(row.nonce) ||
+      !isStringArray(row.combined_value) ||
+      !isStringArray(row.naive_value)
+    ) {
+      throw new AlloraAPIError(
+        "gateway historical inference entry has invalid fields",
+      );
+    }
+  }
+
+  return data as unknown as HistoricalInferencesResponse;
 }
