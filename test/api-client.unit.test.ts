@@ -371,11 +371,18 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
     });
 
-    it("throws TopicNotFoundError for unknown id", async () => {
+    it("throws TopicNotFoundError for unknown id without extra inference call", async () => {
       mockFetch.mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse));
       const err = await client.getTopic(999).catch((e) => e);
       expect(err).toBeInstanceOf(TopicNotFoundError);
-      expect(err).toMatchObject({ topicId: 999 });
+      expect(err).toBeInstanceOf(APIError);
+      expect(err).toMatchObject({
+        topicId: 999,
+        statusCode: 404,
+        apiMessage: "",
+        message: "topic not found: 999",
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
     it("rejects non-positive topicID without fetching", async () => {
@@ -447,7 +454,7 @@ describe("AlloraAPIClient Unit Tests", () => {
     it("maps 404 with code topic_not_found to TopicNotFoundError (an APIError)", async () => {
       mockFetch.mockResolvedValueOnce(
         jsonResponse(
-          { error: "topic not found", code: "topic_not_found" },
+          { error: "topic 9999 missing", code: "topic_not_found" },
           404,
         ),
       );
@@ -458,7 +465,9 @@ describe("AlloraAPIClient Unit Tests", () => {
         topicId: 9999,
         statusCode: 404,
         code: "topic_not_found",
+        apiMessage: "topic 9999 missing",
       });
+      expect(err.message).toContain("topic 9999 missing");
     });
 
     it("keeps 404 without code as plain APIError", async () => {

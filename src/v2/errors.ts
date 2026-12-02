@@ -66,15 +66,19 @@ export class APIError extends AlloraAPIError {
 }
 
 /**
- * Topic does not exist: HTTP 404 from the gateway, or the id is absent from
- * the topics catalog (`getTopic`).
+ * Topic does not exist: HTTP 404 (with `code: "topic_not_found"`) from the
+ * gateway, or the id is absent from the topics catalog (`getTopic`, which
+ * surfaces as an `APIError` subclass with `statusCode: 404` directly from
+ * the catalog scan without an extra `/inference` HTTP call).
  */
 export class TopicNotFoundError extends APIError {
   readonly topicId: number;
 
   constructor(topicId: number, message = "", body = "", code?: string) {
     super(404, message, body, code);
-    this.message = `topic not found: ${topicId}`;
+    this.message = message
+      ? `topic not found: ${topicId} (${message})`
+      : `topic not found: ${topicId}`;
     this.name = "TopicNotFoundError";
     this.topicId = topicId;
   }

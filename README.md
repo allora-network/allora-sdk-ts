@@ -80,7 +80,7 @@ Other failures:
 | Failure | Error |
 |---------|-------|
 | Bad constructor or method arguments | `ConfigError` |
-| `getTopic` id not in the topics catalog | `TopicNotFoundError` |
+| `getTopic` id not in the topics catalog | `TopicNotFoundError` (`APIError` subclass with `statusCode: 404`, thrown from the catalog scan without an extra `/inference` HTTP call) |
 | Response does not have the expected shape | `AlloraAPIError` |
 | Response larger than 32 MiB | `ResponseTooLargeError` |
 | `timeoutMs` elapsed | `TimeoutError` |
