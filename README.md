@@ -7,12 +7,14 @@ npm install @alloralabs/allora-sdk
 
 ### Usage
 
+An API key is required. Create a free one at https://developer.allora.network.
+
 ```typescript
 import { AlloraAPIClient } from '@alloralabs/allora-sdk/v2'
 
 const alloraClient = new AlloraAPIClient({
     chainSlug: ChainSlug.TESTNET,
-    apiKey: 'UP-8cbc632a67a84ac1b4078661', // Optional
+    apiKey: process.env.ALLORA_API_KEY!, // Required
   });
 
 // Examples:

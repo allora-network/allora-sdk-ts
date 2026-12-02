@@ -11,9 +11,15 @@ describe("AlloraAPIClient Integration Tests", () => {
   let client: AlloraAPIClient;
 
   beforeAll(() => {
+    const apiKey = process.env.ALLORA_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        "ALLORA_API_KEY must be set to run integration tests. Create a key at https://developer.allora.network",
+      );
+    }
     client = new AlloraAPIClient({
       chainSlug: ChainSlug.TESTNET,
-      apiKey: process.env.ALLORA_API_KEY,
+      apiKey,
       baseAPIUrl: process.env.ALLORA_API_URL,
     });
   });

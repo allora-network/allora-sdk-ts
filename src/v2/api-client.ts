@@ -24,7 +24,11 @@ export enum SignatureFormat {
 
 export interface AlloraAPIClientConfig {
   chainSlug?: ChainSlug;
-  apiKey?: string;
+  /**
+   * Your Allora API key. Required. Create one for free at
+   * https://developer.allora.network
+   */
+  apiKey: string;
   baseAPIUrl?: string;
 }
 
@@ -85,7 +89,12 @@ export class AlloraAPIClient {
       config.chainSlug === ChainSlug.TESTNET
         ? ChainID.TESTNET
         : ChainID.MAINNET;
-    this.apiKey = config.apiKey || "UP-8cbc632a67a84ac1b4078661";
+    if (typeof config.apiKey !== "string" || config.apiKey.trim() === "") {
+      throw new Error(
+        "AlloraAPIClient: apiKey is required. Create a free API key at https://developer.allora.network and pass it as `apiKey`.",
+      );
+    }
+    this.apiKey = config.apiKey;
     this.baseAPIUrl = config.baseAPIUrl || "https://api.upshot.xyz/v2";
   }
 

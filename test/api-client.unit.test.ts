@@ -5,6 +5,7 @@ import {
   PriceInferenceTimeframe,
   ChainID,
   SignatureFormat,
+  AlloraAPIClientConfig,
 } from "../src/v2";
 import { mockTopic, mockInference, mockAPIResponse } from "./mockData";
 
@@ -44,6 +45,27 @@ describe("AlloraAPIClient Unit Tests", () => {
         apiKey: "test-api-key",
       });
       expect(mainnetClient["chainID"]).toBe(ChainID.MAINNET);
+    });
+
+    it("should throw when apiKey is missing", () => {
+      expect(
+        () =>
+          new AlloraAPIClient({
+            chainSlug: ChainSlug.TESTNET,
+          } as unknown as AlloraAPIClientConfig),
+      ).toThrow(/apiKey is required.*developer\.allora\.network/);
+    });
+
+    it("should throw when apiKey is empty or whitespace", () => {
+      for (const apiKey of ["", "   "]) {
+        expect(
+          () =>
+            new AlloraAPIClient({
+              chainSlug: ChainSlug.TESTNET,
+              apiKey,
+            }),
+        ).toThrow(/apiKey is required/);
+      }
     });
 
     it("should use custom baseAPIUrl when provided", () => {
