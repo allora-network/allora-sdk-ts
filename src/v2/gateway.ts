@@ -145,3 +145,79 @@ export function assertHistoricalInferences(
 
   return data as unknown as HistoricalInferencesResponse;
 }
+
+const MONTH_INDEX: Record<string, number> = {
+  Jan: 0,
+  Feb: 1,
+  Mar: 2,
+  Apr: 3,
+  May: 4,
+  Jun: 5,
+  Jul: 6,
+  Aug: 7,
+  Sep: 8,
+  Oct: 9,
+  Nov: 10,
+  Dec: 11,
+};
+
+const IMF_FIXDATE_RE =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const RFC850_DATE_RE =
+  /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const ASCTIME_DATE_RE =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+
+/**
+ * Parse an RFC 9110 `Retry-After` header (non-negative integer delta-seconds
+ * or IMF-fixdate / RFC 850 / asctime HTTP-date) into milliseconds to wait.
+ * Preserves literal `0` (and past HTTP-dates as `0`); returns `undefined` when
+ * absent, overflowing, or unparseable.
+ */
+export function parseRetryAfterMs(
+  value: string | null,
+  nowMs: number = Date.now(),
+): number | undefined {
+  const v = value?.trim();
+  if (!v) {
+    return undefined;
+  }
+  if (/^\d+$/.test(v)) {
+    const ms = Number(v) * 1000;
+    return Number.isFinite(ms) ? ms : undefined;
+  }
+
+  let day: number;
+  let monthName: string;
+  let parsedMs: number;
+  const imf = IMF_FIXDATE_RE.exec(v);
+  if (imf) {
+    day = Number(imf[1]);
+    monthName = imf[2];
+    parsedMs = Date.parse(v);
+  } else {
+    const rfc850 = RFC850_DATE_RE.exec(v);
+    if (rfc850) {
+      day = Number(rfc850[1]);
+      monthName = rfc850[2];
+      parsedMs = Date.parse(v);
+    } else {
+      const asctime = ASCTIME_DATE_RE.exec(v);
+      if (!asctime) {
+        return undefined;
+      }
+      monthName = asctime[1];
+      day = Number(asctime[2]);
+      parsedMs = Date.parse(`${v} GMT`);
+    }
+  }
+
+  if (!Number.isFinite(parsedMs)) {
+    return undefined;
+  }
+  const d = new Date(parsedMs);
+  if (d.getUTCMonth() !== MONTH_INDEX[monthName] || d.getUTCDate() !== day) {
+    return undefined;
+  }
+  return Math.max(0, parsedMs - nowMs);
+}

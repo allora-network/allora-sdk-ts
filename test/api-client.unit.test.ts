@@ -12,6 +12,7 @@ import {
   TimeoutError,
   TopicNotFoundError,
 } from "../src/v2";
+import { parseRetryAfterMs } from "../src/v2/gateway";
 import {
   mockGatewayTopicsResponse,
   mockHistoricalInferencesResponse,
@@ -754,6 +755,69 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
       const err = await client.getNetworkInference(72).catch((e) => e);
       expect(err.retryAfterSeconds).toBe(3);
+    });
+
+    it("429 preserves literal Retry-After: 0 without falling back to body retry_after", async () => {
+      mockFetch.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: "rate limited", retry_after: 12 }),
+          { status: 429, headers: { "Retry-After": "0" } },
+        ),
+      );
+      const err = await client.getNetworkInference(72).catch((e) => e);
+      expect(err).toBeInstanceOf(RateLimitError);
+      expect(err.retryAfterSeconds).toBe(0);
+    });
+
+    it("429 ignores quirky numeric Retry-After dates and overflowing digits, falling back to body", async () => {
+      for (const badHeader of ["1.5", "-5", "2050.5", "9".repeat(400)]) {
+        mockFetch.mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ error: "rate limited", retry_after: 9 }),
+            { status: 429, headers: { "Retry-After": badHeader } },
+          ),
+        );
+        const err = await client.getNetworkInference(72).catch((e) => e);
+        expect(err).toBeInstanceOf(RateLimitError);
+        expect(err.retryAfterSeconds).toBe(9);
+      }
+    });
+  });
+
+  describe("parseRetryAfterMs", () => {
+    it("parses integer delta-seconds including literal 0", () => {
+      expect(parseRetryAfterMs("0", 1_000_000)).toBe(0);
+      expect(parseRetryAfterMs(" 15 ", 1_000_000)).toBe(15_000);
+    });
+
+    it("parses RFC HTTP-date formats and clamps past dates to 0", () => {
+      const now = Date.UTC(2026, 11, 2, 18, 0, 0);
+      expect(parseRetryAfterMs("Wed, 02 Dec 2026 18:00:05 GMT", now)).toBe(
+        5000,
+      );
+      expect(parseRetryAfterMs("Wednesday, 02-Dec-26 18:00:05 GMT", now)).toBe(
+        5000,
+      );
+      expect(parseRetryAfterMs("Wed Dec  2 18:00:05 2026", now)).toBe(5000);
+      expect(parseRetryAfterMs("Wed, 02 Dec 2026 17:59:50 GMT", now)).toBe(0);
+    });
+
+    it("rejects V8 Date.parse quirks, invalid calendar dates, and Infinity", () => {
+      const now = Date.UTC(2026, 11, 2, 18, 0, 0);
+      for (const bad of [
+        null,
+        "",
+        "   ",
+        "1.5",
+        "-5",
+        "2050.5",
+        "2026-12-02",
+        "Sat, 31 Feb 2026 18:30:00 GMT",
+        "9".repeat(400),
+        "garbage",
+      ]) {
+        expect(parseRetryAfterMs(bad, now)).toBeUndefined();
+      }
     });
   });
 

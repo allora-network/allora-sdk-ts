@@ -12,6 +12,7 @@ import {
   assertHistoricalInferences,
   assertNetworkInference,
   assertTopic,
+  parseRetryAfterMs,
 } from "./gateway";
 import {
   AlloraAPIClientConfig,
@@ -36,25 +37,6 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Node/browser `setTimeout` delay ceiling (2^31 - 1). */
 const MAX_TIMEOUT_MS = 2_147_483_647;
-
-/**
- * Parse a `Retry-After` header (delta-seconds or HTTP-date) into seconds.
- * Returns `undefined` when absent or unparseable.
- */
-function parseRetryAfter(value: string | null): number | undefined {
-  const v = value?.trim();
-  if (!v) {
-    return undefined;
-  }
-  if (/^\d+$/.test(v)) {
-    return Number(v);
-  }
-  const at = Date.parse(v);
-  if (Number.isNaN(at)) {
-    return undefined;
-  }
-  return Math.max(0, Math.ceil((at - Date.now()) / 1000));
-}
 
 export class AlloraAPIClient {
   private readonly apiKey: string;
@@ -524,7 +506,13 @@ export class AlloraAPIClient {
         }
         return new APIError(response.status, message, body, code);
       case 429: {
-        let retryAfter = parseRetryAfter(response.headers.get("Retry-After"));
+        const retryAfterMs = parseRetryAfterMs(
+          response.headers.get("Retry-After"),
+        );
+        let retryAfter =
+          retryAfterMs !== undefined
+            ? Math.ceil(retryAfterMs / 1000)
+            : undefined;
         if (
           retryAfter === undefined &&
           typeof parsed.retry_after === "number" &&
