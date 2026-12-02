@@ -1,6 +1,9 @@
 import {
   AlloraAPIClient,
+  AlloraAPIError,
   APIError,
+  MAX_API_RESPONSE_BYTES,
+  ResponseTooLargeError,
   BackoffOptions,
   ConfigError,
   DEFAULT_BACKOFF,
@@ -663,7 +666,47 @@ describe("AlloraAPIClient retries", () => {
     const r = settle(makeClient(true).getAllTopics());
     await advance(120000);
     expect(r.done).toBe(true);
+    expect(r.error).toBeInstanceOf(AlloraAPIError);
+    expect(r.error).not.toBeInstanceOf(APIError);
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry ResponseTooLargeError", async () => {
+    const chunk = new Uint8Array(1024);
+    let remaining = MAX_API_RESPONSE_BYTES + chunk.byteLength;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (remaining <= 0) {
+          controller.close();
+          return;
+        }
+        const size = Math.min(chunk.byteLength, remaining);
+        remaining -= size;
+        controller.enqueue(chunk.subarray(0, size));
+      },
+    });
+    mockFetch.mockImplementation(
+      async () => new Response(body, { status: 200 }),
+    );
+    const r = settle(makeClient(true).getAllTopics());
+    await advance(120000);
+    expect(r.done).toBe(true);
+    expect(r.error).toBeInstanceOf(ResponseTooLargeError);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries getTopic when backoff is enabled", async () => {
+    mockFetch
+      .mockImplementationOnce(async () => jsonResponse({ error: "down" }, 503))
+      .mockImplementationOnce(async () =>
+        jsonResponse(mockGatewayTopicsResponse),
+      );
+    const r = settle(makeClient({ jitter: 0 }).getTopic(72));
+    await advance(1000);
+    expect(r.done).toBe(true);
+    expect(r.error).toBeUndefined();
+    expect(r.value?.id).toBe(72);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 
   it("chunks waits exceeding MAX_TIMER_MS instead of truncating", async () => {
@@ -707,6 +750,9 @@ describe("AlloraAPIClient retries", () => {
     expect(() =>
       makeClient({ maxDelayMs: Infinity } as BackoffOptions),
     ).toThrow(ConfigError);
+    expect(() => makeClient([] as unknown as BackoffOptions)).toThrow(
+      ConfigError,
+    );
   });
 
   it("same-turn timeout race throws TimeoutError instead of a racing 503", async () => {
