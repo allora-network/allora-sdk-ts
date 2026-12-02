@@ -57,7 +57,12 @@ export interface BackoffOptions {
   baseDelayMs?: number;
   /** Cap on the computed delay in ms (not on server `Retry-After`). `<= 0` → default (30000). */
   maxDelayMs?: number;
-  /** Jitter fraction: each delay is scaled by a random factor in `[1 - jitter, 1 + jitter)`. Default 0.1; `0` disables. */
+  /**
+   * Jitter fraction. Values below `0` are clamped to `0`; each delay is
+   * multiplied by `max(0, 1 + u * jitter)` for uniform `u` in `[-1, 1)`
+   * (values `>= 1` floor the multiplier at `0`), and computed delays are
+   * capped at `maxDelayMs` after jitter. Default `0.1`; `0` disables.
+   */
   jitter?: number;
 }
 

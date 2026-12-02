@@ -81,7 +81,7 @@ These match the Go SDK's `WithBackoff` / `WithDefaultBackoff`:
 
 - A call makes at most 5 attempts.
 - It retries HTTP 408, 429 and 5xx, and transient network errors (connection refused or reset, socket closed, socket timeouts). It never retries 401, 402, 404 or other 4xx.
-- The delay starts at `baseDelayMs`, doubles each retry and is capped at `maxDelayMs`. Each delay is multiplied by a random factor in `[1 - jitter, 1 + jitter)`.
+- The delay starts at `baseDelayMs`, doubles each retry, is multiplied by `max(0, 1 + u * jitter)` (`u` uniform in `[-1, 1)`, negative `jitter` clamped to `0`), and is then capped at `maxDelayMs`.
 - A valid `Retry-After` header (or else the body's `retry_after`, including literal `0`) replaces the computed delay. It is jittered and can exceed `maxDelayMs`.
 - With `timeoutMs`, the whole call (all attempts and waits) must finish within `timeoutMs`. A wait that would end at or past the deadline is not started.
 - Aborting the call's `signal` stops retrying at once.
