@@ -36,7 +36,7 @@ export function resolveBackoff(
     return undefined;
   }
   const o: BackoffOptions = opt === true ? {} : opt;
-  if (o === null || typeof o !== "object") {
+  if (o === null || typeof o !== "object" || Array.isArray(o)) {
     throw new ConfigError("backoff must be true or a BackoffOptions object");
   }
   const num = (name: keyof BackoffOptions): number | undefined => {

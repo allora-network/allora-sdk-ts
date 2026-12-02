@@ -106,6 +106,9 @@ describe("backoff helpers (Go http_backoff.go parity)", () => {
     expect(() =>
       resolveBackoff({ jitter: "x" } as unknown as BackoffOptions),
     ).toThrow(ConfigError);
+    expect(() => resolveBackoff([] as unknown as BackoffOptions)).toThrow(
+      ConfigError,
+    );
   });
 
   it("isRetryableStatus: 408, 429 and 5xx only", () => {
