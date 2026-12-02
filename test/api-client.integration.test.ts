@@ -1,13 +1,13 @@
 import {
   AlloraAPIClient,
+  APIError,
   ChainSlug,
-  SignatureFormat,
+  InsufficientBalanceError,
 } from "../src/v2";
 
 const DEFAULT_TEST_TIMEOUT = 30000;
 const apiKey = process.env.ALLORA_API_KEY ?? "";
-const hasForgeKey =
-  apiKey.startsWith("forge_sk_") && !apiKey.includes("…");
+const hasForgeKey = apiKey.startsWith("forge_sk_") && !apiKey.includes("…");
 const topicId = Number(process.env.ALLORA_TEST_TOPIC_ID ?? "1");
 const validTopicId = Number.isInteger(topicId) && topicId > 0;
 
@@ -45,7 +45,7 @@ describeIntegration("AlloraAPIClient Integration Tests", () => {
 
   describe("getNetworkInference", () => {
     it(
-      "should fetch flat inference without evm_chain_id",
+      "should fetch the latest flat inference",
       async () => {
         const inference = await client.getNetworkInference(topicId);
         expect(inference.topic_id).toBe(topicId);
@@ -54,28 +54,42 @@ describeIntegration("AlloraAPIClient Integration Tests", () => {
           (inference.network_inference_normalized ?? "").length,
         ).toBeGreaterThan(0);
         expect(inference).not.toHaveProperty("inference_data");
-        expect(inference.signature ?? "").toBe("");
         console.log(
-          `without-chain topic=${topicId} normalized=${inference.network_inference_normalized}`,
+          "topic=" +
+            topicId +
+            " normalized=" +
+            inference.network_inference_normalized,
         );
       },
       DEFAULT_TEST_TIMEOUT,
     );
+  });
 
+  describe("getHistoricalInferences", () => {
+    // Keys without enough balance get HTTP 402; that must surface as
+    // InsufficientBalanceError. Funded keys get a page.
     it(
-      "should fetch flat inference with evm_chain_id=3448148188",
+      "should return a page or InsufficientBalanceError",
       async () => {
-        const inference = await client.getNetworkInference(
-          topicId,
-          SignatureFormat.ETHEREUM_ALLORA_TESTNET,
-        );
-        expect(
-          (inference.network_inference_normalized ?? "").length,
-        ).toBeGreaterThan(0);
-        expect(inference.signature).toMatch(/^0x[0-9a-fA-F]+$/);
-        console.log(
-          `with-chain topic=${topicId} signature=${inference.signature?.slice(0, 18)}…`,
-        );
+        try {
+          const page = await client.getHistoricalInferences(topicId, {
+            limit: 5,
+          });
+          expect(page.metadata.topic_id).toBe(topicId);
+          expect(Array.isArray(page.inferences)).toBe(true);
+          expect(page.inferences.length).toBeLessThanOrEqual(5);
+          console.log(
+            "historical rows=" +
+              page.pagination.rows_returned +
+              " next_cursor=" +
+              page.pagination.next_cursor,
+          );
+        } catch (err) {
+          expect(err).toBeInstanceOf(InsufficientBalanceError);
+          expect(err).toBeInstanceOf(APIError);
+          expect((err as APIError).statusCode).toBe(402);
+          console.log("historical: 402 " + (err as APIError).apiMessage);
+        }
       },
       DEFAULT_TEST_TIMEOUT,
     );

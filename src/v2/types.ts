@@ -14,29 +14,6 @@ export enum ChainID {
   MAINNET = "allora-mainnet-1",
 }
 
-/** @deprecated No longer used by any method. */
-export enum PriceInferenceToken {
-  BTC = "BTC",
-  ETH = "ETH",
-}
-
-/** @deprecated No longer used by any method. */
-export enum PriceInferenceTimeframe {
-  FIVE_MIN = "5m",
-  EIGHT_HOURS = "8h",
-}
-
-/**
- * Consumer signature format; mapped to `evm_chain_id` query when possible.
- * You may also pass a raw chain id string (e.g. `"3448148188"`) or
- * `"ethereum-<chainId>"`.
- */
-export enum SignatureFormat {
-  ETHEREUM_SEPOLIA = "ethereum-11155111",
-  /** Allora testnet EVM consumer chain. */
-  ETHEREUM_ALLORA_TESTNET = "ethereum-3448148188",
-}
-
 export interface AlloraAPIClientConfig {
   /** Required Forge secret key (`forge_sk_…`). */
   apiKey: string;
@@ -87,7 +64,7 @@ export interface WorkerInference {
 
 /**
  * Flat Forge gateway inference payload — public SDK type = wire JSON.
- * Prefer `network_inference_normalized` for human-readable prices.
+ * Prefer `network_inference_normalized` for human-readable values.
  */
 export interface NetworkInference {
   network?: string;
@@ -113,19 +90,10 @@ export interface NetworkInference {
   token_decimals?: number;
   /** Gateway Unix-seconds timestamp. */
   timestamp?: number;
-  signature?: string;
   confidence_interval_percentiles?: string[];
   confidence_interval_percentiles_normalized?: string[];
   confidence_interval_values?: string[];
   confidence_interval_values_normalized?: string[];
-  /**
-   * Gateway may return this as a JSON number or string depending on route.
-   */
-  evm_chain_id?: number | string;
-  consumer_address?: string;
-  vector_signature?: string;
-  vector_signature_public?: string;
-  signature_extra_data?: string;
 }
 
 /**
@@ -163,6 +131,53 @@ export interface TopicsResponse {
   count?: number;
   cached_at?: string;
   topics: Topic[];
+}
+
+/**
+ * Options for {@link AlloraAPIClient.getHistoricalInferences}. `limit` and
+ * `cursor` map 1:1 onto the gateway query parameters of the same name.
+ */
+export interface HistoricalInferencesOptions extends AlloraRequestOptions {
+  /** Page size (positive integer). Gateway default and maximum apply. */
+  limit?: number;
+  /**
+   * Opaque page cursor: pass `pagination.next_cursor` from the previous page.
+   * Omit for the newest page.
+   */
+  cursor?: string;
+}
+
+/** One historical inference row (gateway wire). */
+export interface HistoricalInference {
+  timestamp_utc: string;
+  height_tx: number;
+  nonce: number;
+  /** Values in `metadata.label_names` order. */
+  combined_value: string[];
+  naive_value: string[];
+}
+
+/** Historical response metadata (gateway wire). */
+export interface HistoricalInferencesMetadata {
+  network: string;
+  topic_id: number;
+  label_names: string[];
+  outlier_resistant: boolean;
+}
+
+/** Historical response pagination (gateway wire). */
+export interface HistoricalInferencesPagination {
+  limit: number;
+  /** Cursor for the next (older) page; `null` when there are no more rows. */
+  next_cursor: string | null;
+  rows_returned: number;
+}
+
+/** `GET /{network}/historical/inference/{topic_id}` response body. */
+export interface HistoricalInferencesResponse {
+  metadata: HistoricalInferencesMetadata;
+  inferences: HistoricalInference[];
+  pagination: HistoricalInferencesPagination;
 }
 
 export const DefaultAPIBaseURL = "https://api.developer.allora.network";

@@ -1,6 +1,6 @@
 # Forge API — response shapes (SDK alignment contract)
 
-Copied from the Go SDK shapes doc for this repo. Public TypeScript types match these wire shapes; Upshot nested compat types/adapters were removed.
+Public TypeScript types match these gateway wire shapes.
 
 See also: https://github.com/allora-network/allora-sdk-go/pull/29 · [ENGN-9548](https://linear.app/alloralabs/issue/ENGN-9548)
 
@@ -10,17 +10,17 @@ Envelope: `{ network, count, cached_at, topics: Topic[] }`
 
 ### `Topic`
 
-| JSON field | Type |
-|------------|------|
-| `id` | number |
-| `creator` | string |
-| `metadata` | string |
-| `loss_method` | string |
-| `epoch_last_ended` | number |
-| `epoch_length` | number |
-| `ground_truth_lag` | number |
-| `worker_submission_window` | number |
-| `created_at` | RFC3339 string \| null |
+| JSON field                 | Type                   |
+| -------------------------- | ---------------------- |
+| `id`                       | number                 |
+| `creator`                  | string                 |
+| `metadata`                 | string                 |
+| `loss_method`              | string                 |
+| `epoch_last_ended`         | number                 |
+| `epoch_length`             | number                 |
+| `ground_truth_lag`         | number                 |
+| `worker_submission_window` | number                 |
+| `created_at`               | RFC3339 string \| null |
 
 Envelope `count` / `cached_at` are informational; the SDK does not paginate and does not assert `count === topics.length`.
 
@@ -28,12 +28,39 @@ Envelope `count` / `cached_at` are informational; the SDK does not paginate and 
 
 Wire `Topic` fields plus:
 
-| Field | Type |
-|-------|------|
+| Field                      | Type                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------- |
 | `latest_network_inference` | `NetworkInference \| null` (attached by `getTopic`; absent from `getAllTopics`) |
 
 ## Network inference — `GET /{network}/inference/{topic_id}`
 
-Flat `NetworkInference` (prefer `network_inference_normalized` for prices). Optional query: `evm_chain_id`.
+Flat `NetworkInference` (prefer `network_inference_normalized` for human-readable values). The SDK sends no query parameters. The gateway can still send signing fields; the SDK does not type them.
 
 Nested helpers: `LabeledValue` `{ label_name, value }`, `WorkerInference` `{ worker, values }`.
+
+## Historical inference — `GET /{network}/historical/inference/{topic_id}`
+
+Query parameters (both optional): `limit` (positive integer page size; the gateway clamps it), `cursor` (the previous page's `pagination.next_cursor`). Rows are newest first. Needs account balance; otherwise HTTP 402.
+
+```json
+{
+  "metadata": {
+    "network": "mainnet",
+    "topic_id": 1,
+    "label_names": ["y"],
+    "outlier_resistant": true
+  },
+  "inferences": [
+    {
+      "timestamp_utc": "RFC3339",
+      "height_tx": 0,
+      "nonce": 0,
+      "combined_value": ["…"],
+      "naive_value": ["…"]
+    }
+  ],
+  "pagination": { "limit": 100, "next_cursor": "12345", "rows_returned": 100 }
+}
+```
+
+`next_cursor` is a string, or `null` on the last page. `combined_value` / `naive_value` follow `metadata.label_names` order.

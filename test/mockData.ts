@@ -1,4 +1,8 @@
-import type { NetworkInference, Topic } from "../src/v2";
+import type {
+  HistoricalInferencesResponse,
+  NetworkInference,
+  Topic,
+} from "../src/v2";
 
 export const mockGatewayTopicsResponse = {
   network: "testnet",
@@ -39,7 +43,6 @@ export const mockNetworkInference: NetworkInference = {
   timestamp_ms: 1784025644244,
   network_inference: "66781380725120668592",
   network_inference_normalized: "0.00006678",
-  signature: "0xabc",
   token_decimals: 18,
   is_stale: false,
   confidence_interval_percentiles: ["0.25", "0.75"],
@@ -47,4 +50,31 @@ export const mockNetworkInference: NetworkInference = {
   confidence_interval_values: ["0.9", "1.1"],
   confidence_interval_values_normalized: ["0.9", "1.1"],
   extra_data: "",
+};
+
+/** Mirrors gateway controller/historical FetchResponse. */
+export const mockHistoricalInferencesResponse: HistoricalInferencesResponse = {
+  metadata: {
+    network: "testnet",
+    topic_id: 72,
+    label_names: ["y"],
+    outlier_resistant: true,
+  },
+  inferences: [
+    {
+      timestamp_utc: "2026-07-14T10:40:00.123Z",
+      height_tx: 123456,
+      nonce: 1001,
+      combined_value: ["0.00006678"],
+      naive_value: ["0.00006"],
+    },
+    {
+      timestamp_utc: "2026-07-14T10:35:00Z",
+      height_tx: 123400,
+      nonce: 1000,
+      combined_value: ["0.00006601"],
+      naive_value: ["0.00006"],
+    },
+  ],
+  pagination: { limit: 2, next_cursor: "1000", rows_returned: 2 },
 };

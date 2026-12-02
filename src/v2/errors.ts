@@ -40,17 +40,6 @@ export class TimeoutError extends AlloraAPIError {
   }
 }
 
-/** Topic id was not present in the gateway catalog. */
-export class TopicNotFoundError extends AlloraAPIError {
-  readonly topicId: number;
-
-  constructor(topicId: number) {
-    super(`topic not found: ${topicId}`);
-    this.name = "TopicNotFoundError";
-    this.topicId = topicId;
-  }
-}
-
 /** Non-2xx HTTP response from Forge Gateway. */
 export class APIError extends AlloraAPIError {
   readonly statusCode: number;
@@ -67,5 +56,40 @@ export class APIError extends AlloraAPIError {
     this.statusCode = statusCode;
     this.apiMessage = message;
     this.body = body;
+  }
+}
+
+/**
+ * Topic does not exist: HTTP 404 from the gateway, or the id is absent from
+ * the topics catalog (`getTopic`).
+ */
+export class TopicNotFoundError extends APIError {
+  readonly topicId: number;
+
+  constructor(topicId: number, message = "", body = "") {
+    super(404, message, body);
+    this.message = `topic not found: ${topicId}`;
+    this.name = "TopicNotFoundError";
+    this.topicId = topicId;
+  }
+}
+
+/** HTTP 402: the API key's account balance is too low for this route. */
+export class InsufficientBalanceError extends APIError {
+  constructor(message = "", body = "") {
+    super(402, message, body);
+    this.name = "InsufficientBalanceError";
+  }
+}
+
+/** HTTP 429: rate limited. */
+export class RateLimitError extends APIError {
+  /** Seconds to wait, from the `Retry-After` header; `undefined` if absent. */
+  readonly retryAfterSeconds: number | undefined;
+
+  constructor(message = "", body = "", retryAfterSeconds?: number) {
+    super(429, message, body);
+    this.name = "RateLimitError";
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }

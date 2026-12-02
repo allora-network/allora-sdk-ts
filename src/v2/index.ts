@@ -3,6 +3,6 @@ export * from "./errors";
 export {
   assertTopic,
   assertNetworkInference,
-  signatureFormatToEvmChainId,
+  assertHistoricalInferences,
 } from "./gateway";
 export * from "./api-client";

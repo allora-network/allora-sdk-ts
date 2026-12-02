@@ -2,14 +2,16 @@ import {
   AlloraAPIError,
   APIError,
   ConfigError,
+  InsufficientBalanceError,
+  RateLimitError,
   ResponseTooLargeError,
   TimeoutError,
   TopicNotFoundError,
 } from "./errors";
 import {
+  assertHistoricalInferences,
   assertNetworkInference,
   assertTopic,
-  signatureFormatToEvmChainId,
 } from "./gateway";
 import {
   AlloraAPIClientConfig,
@@ -17,9 +19,10 @@ import {
   ChainSlug,
   DefaultAPIBaseURL,
   FORGE_API_KEY_PREFIX,
+  HistoricalInferencesOptions,
+  HistoricalInferencesResponse,
   MAX_API_RESPONSE_BYTES,
   NetworkInference,
-  SignatureFormat,
   Topic,
   TopicWithInference,
 } from "./types";
@@ -34,6 +37,25 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Node/browser `setTimeout` delay ceiling (2^31 - 1). */
 const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Parse a `Retry-After` header (delta-seconds or HTTP-date) into seconds.
+ * Returns `undefined` when absent or unparseable.
+ */
+function parseRetryAfter(value: string | null): number | undefined {
+  const v = value?.trim();
+  if (!v) {
+    return undefined;
+  }
+  if (/^\d+$/.test(v)) {
+    return Number(v);
+  }
+  const at = Date.parse(v);
+  if (Number.isNaN(at)) {
+    return undefined;
+  }
+  return Math.max(0, Math.ceil((at - Date.now()) / 1000));
+}
 
 export class AlloraAPIClient {
   private readonly apiKey: string;
@@ -62,7 +84,10 @@ export class AlloraAPIClient {
     this.network = network;
 
     if (config.timeoutMs !== undefined) {
-      if (typeof config.timeoutMs !== "number" || !Number.isFinite(config.timeoutMs)) {
+      if (
+        typeof config.timeoutMs !== "number" ||
+        !Number.isFinite(config.timeoutMs)
+      ) {
         throw new ConfigError(
           `timeoutMs must be a finite number (got ${JSON.stringify(config.timeoutMs)})`,
         );
@@ -71,9 +96,7 @@ export class AlloraAPIClient {
         throw new ConfigError("timeoutMs must be > 0");
       }
       if (config.timeoutMs > MAX_TIMEOUT_MS) {
-        throw new ConfigError(
-          `timeoutMs exceeds maximum of ${MAX_TIMEOUT_MS}`,
-        );
+        throw new ConfigError(`timeoutMs exceeds maximum of ${MAX_TIMEOUT_MS}`);
       }
       this.timeoutMs = config.timeoutMs;
     } else {
@@ -96,7 +119,10 @@ export class AlloraAPIClient {
       throw new ConfigError(`baseAPIUrl is not a valid URL: ${rawBase}`);
     }
     const isLocal = LOCAL_HOSTS.has(parsed.hostname);
-    if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal)) {
+    if (
+      parsed.protocol !== "https:" &&
+      !(parsed.protocol === "http:" && isLocal)
+    ) {
       throw new ConfigError(
         `baseAPIUrl must use https:// (got ${parsed.protocol}//${parsed.hostname})`,
       );
@@ -151,11 +177,7 @@ export class AlloraAPIClient {
     }
     this.throwIfAborted(opts?.signal);
     try {
-      const inference = await this.getNetworkInference(
-        topicID,
-        undefined,
-        opts,
-      );
+      const inference = await this.getNetworkInference(topicID, opts);
       return { ...topic, latest_network_inference: inference };
     } catch (err) {
       if (opts?.signal?.aborted) {
@@ -177,28 +199,63 @@ export class AlloraAPIClient {
   }
 
   /**
-   * Fetches the full flat gateway inference payload (`NetworkInference` wire).
+   * Fetches the latest flat gateway inference payload (`NetworkInference` wire)
+   * via `GET /{network}/inference/{topic_id}`.
    *
-   * If `signatureFormat` is provided, it is mapped onto the gateway
-   * `evm_chain_id` query. If omitted, no `evm_chain_id` is sent and
-   * `signature` is typically `""`.
-   *
-   * Rejection contract: invalid `topicID` → {@link ConfigError}; caller
-   * `opts.signal` cancel → `AbortError` / caller reason; client `timeoutMs` →
-   * {@link TimeoutError}; transport failures surface as the raw fetch error.
+   * Rejection contract: invalid `topicID` → {@link ConfigError}; HTTP 404 →
+   * {@link TopicNotFoundError}; other HTTP errors → {@link APIError} subclasses;
+   * caller `opts.signal` cancel → `AbortError` / caller reason; client
+   * `timeoutMs` → {@link TimeoutError}; transport failures surface as the raw
+   * fetch error.
    */
   async getNetworkInference(
     topicID: number,
-    signatureFormat?: SignatureFormat | string,
     opts?: AlloraRequestOptions,
   ): Promise<NetworkInference> {
-    return this.fetchNetworkInference(
-      topicID,
-      signatureFormat
-        ? signatureFormatToEvmChainId(signatureFormat)
-        : undefined,
+    return this.fetchNetworkInference(topicID, opts?.signal);
+  }
+
+  /**
+   * Fetches one page of historical inferences via
+   * `GET /{network}/historical/inference/{topic_id}`, newest first.
+   *
+   * `opts.limit` / `opts.cursor` are sent as the gateway's `limit` / `cursor`
+   * query parameters. To get the next (older) page, call again with
+   * `cursor: page.pagination.next_cursor`; `next_cursor` is `null` on the
+   * last page.
+   *
+   * Requires account balance: HTTP 402 → {@link InsufficientBalanceError}.
+   */
+  async getHistoricalInferences(
+    topicID: number,
+    opts?: HistoricalInferencesOptions,
+  ): Promise<HistoricalInferencesResponse> {
+    this.requireTopicId(topicID);
+    const query: Record<string, string> = {};
+    if (opts?.limit !== undefined) {
+      if (!Number.isInteger(opts.limit) || opts.limit <= 0) {
+        throw new ConfigError(
+          `limit must be a positive integer (got ${JSON.stringify(opts.limit)})`,
+        );
+      }
+      query.limit = String(opts.limit);
+    }
+    if (opts?.cursor !== undefined && opts.cursor !== null) {
+      if (typeof opts.cursor !== "string" || !/^\d+$/.test(opts.cursor)) {
+        throw new ConfigError(
+          `cursor must be a next_cursor value from a previous page (got ${JSON.stringify(opts.cursor)})`,
+        );
+      }
+      query.cursor = opts.cursor;
+    }
+    const path = `${this.network}/historical/inference/${topicID}`;
+    const data = await this.gatewayGet<unknown>(
+      path,
+      query,
       opts?.signal,
+      topicID,
     );
+    return assertHistoricalInferences(data);
   }
 
   /** Build a gateway URL for an endpoint (kept for back-compat). */
@@ -239,9 +296,7 @@ export class AlloraAPIClient {
     }
     const topics = (data as { topics?: unknown }).topics;
     if (!Array.isArray(topics)) {
-      throw new AlloraAPIError(
-        "gateway topics response missing topics array",
-      );
+      throw new AlloraAPIError("gateway topics response missing topics array");
     }
     return topics;
   }
@@ -288,13 +343,16 @@ export class AlloraAPIClient {
 
   private async fetchNetworkInference(
     topicId: number,
-    evmChainId: string | undefined,
     signal?: AbortSignal,
   ): Promise<NetworkInference> {
     this.requireTopicId(topicId);
     const path = `${this.network}/inference/${topicId}`;
-    const query = evmChainId ? { evm_chain_id: evmChainId } : undefined;
-    const data = await this.gatewayGet<unknown>(path, query, signal);
+    const data = await this.gatewayGet<unknown>(
+      path,
+      undefined,
+      signal,
+      topicId,
+    );
     const ni = assertNetworkInference(data);
     if (ni.topic_id !== topicId) {
       throw new AlloraAPIError(
@@ -366,6 +424,8 @@ export class AlloraAPIClient {
     path: string,
     query?: Record<string, string>,
     requestSignal?: AbortSignal,
+    /** Set on topic-scoped routes so HTTP 404 maps to TopicNotFoundError. */
+    topicId?: number,
   ): Promise<T> {
     const url = this.gatewayURL(path, query);
     const { signal, cleanup, abortReason } = this.composeSignal(requestSignal);
@@ -405,7 +465,7 @@ export class AlloraAPIClient {
         } catch {
           // ignore parse errors
         }
-        throw new APIError(response.status, message, bodyText);
+        throw this.httpError(response, message, bodyText, topicId);
       }
 
       if (!bodyText) {
@@ -419,6 +479,32 @@ export class AlloraAPIClient {
     } finally {
       // Keep timeout/external abort active through body read, not just headers.
       cleanup();
+    }
+  }
+
+  /** Map a non-200 gateway response onto the SDK error classes. */
+  private httpError(
+    response: Response,
+    message: string,
+    body: string,
+    topicId?: number,
+  ): APIError {
+    switch (response.status) {
+      case 402:
+        return new InsufficientBalanceError(message, body);
+      case 404:
+        if (topicId !== undefined) {
+          return new TopicNotFoundError(topicId, message, body);
+        }
+        return new APIError(response.status, message, body);
+      case 429:
+        return new RateLimitError(
+          message,
+          body,
+          parseRetryAfter(response.headers.get("Retry-After")),
+        );
+      default:
+        return new APIError(response.status, message, body);
     }
   }
 

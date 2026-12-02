@@ -6,13 +6,15 @@ import {
   ConfigError,
   DefaultAPIBaseURL,
   MAX_API_RESPONSE_BYTES,
+  InsufficientBalanceError,
+  RateLimitError,
   ResponseTooLargeError,
-  SignatureFormat,
   TimeoutError,
   TopicNotFoundError,
 } from "../src/v2";
 import {
   mockGatewayTopicsResponse,
+  mockHistoricalInferencesResponse,
   mockNetworkInference,
   mockTopic,
 } from "./mockData";
@@ -68,9 +70,9 @@ describe("AlloraAPIClient Unit Tests", () => {
       ).toThrow(ConfigError);
     });
 
-    it("rejects legacy UP- keys", () => {
+    it("rejects keys without the forge_sk_ prefix", () => {
       expect(
-        () => new AlloraAPIClient({ apiKey: "UP-8cbc632a67a84ac1b4078661" }),
+        () => new AlloraAPIClient({ apiKey: "legacy-shared-key-123" }),
       ).toThrow(/forge_sk_/);
     });
 
@@ -191,35 +193,43 @@ describe("AlloraAPIClient Unit Tests", () => {
   describe("request cancellation", () => {
     it("aborts only the call that received the signal", async () => {
       const ac = new AbortController();
-      mockFetch.mockImplementationOnce((_url: string, init?: RequestInit) => {
-        return new Promise((_resolve, reject) => {
-          const signal = init?.signal;
-          if (!signal) {
-            reject(new Error("expected signal"));
-            return;
-          }
-          if (signal.aborted) {
-            reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-            return;
-          }
-          signal.addEventListener(
-            "abort",
-            () => {
-              reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-            },
-            { once: true },
-          );
-        });
-      });
+      mockFetch.mockImplementationOnce(
+        (_url: string, init?: { signal?: AbortSignal }) => {
+          return new Promise((_resolve, reject) => {
+            const signal = init?.signal;
+            if (!signal) {
+              reject(new Error("expected signal"));
+              return;
+            }
+            if (signal.aborted) {
+              reject(
+                signal.reason ?? new DOMException("Aborted", "AbortError"),
+              );
+              return;
+            }
+            signal.addEventListener(
+              "abort",
+              () => {
+                reject(
+                  signal.reason ?? new DOMException("Aborted", "AbortError"),
+                );
+              },
+              { once: true },
+            );
+          });
+        },
+      );
 
       const pending = client.getAllTopics({ signal: ac.signal });
       ac.abort();
       await expect(pending).rejects.toMatchObject({ name: "AbortError" });
 
-      mockFetch.mockImplementationOnce((_url: string, init?: RequestInit) => {
-        expect(init?.signal?.aborted).not.toBe(true);
-        return Promise.resolve(jsonResponse(mockGatewayTopicsResponse));
-      });
+      mockFetch.mockImplementationOnce(
+        (_url: string, init?: { signal?: AbortSignal }) => {
+          expect(init?.signal?.aborted).not.toBe(true);
+          return Promise.resolve(jsonResponse(mockGatewayTopicsResponse));
+        },
+      );
       const topics = await client.getAllTopics();
       expect(topics).toHaveLength(1);
     });
@@ -251,18 +261,24 @@ describe("AlloraAPIClient Unit Tests", () => {
 
     it("throws when topics array is missing", async () => {
       mockFetch.mockResolvedValueOnce(jsonResponse({ network: "testnet" }));
-      await expect(client.getAllTopics()).rejects.toBeInstanceOf(AlloraAPIError);
+      await expect(client.getAllTopics()).rejects.toBeInstanceOf(
+        AlloraAPIError,
+      );
     });
 
     it("throws AlloraAPIError for null topic entries", async () => {
       mockFetch.mockResolvedValueOnce(
         jsonResponse({ topics: [null, mockGatewayTopicsResponse.topics[0]] }),
       );
-      await expect(client.getAllTopics()).rejects.toBeInstanceOf(AlloraAPIError);
+      await expect(client.getAllTopics()).rejects.toBeInstanceOf(
+        AlloraAPIError,
+      );
     });
 
     it("throws APIError on non-200", async () => {
-      mockFetch.mockResolvedValueOnce(jsonResponse({ error: "forbidden" }, 403));
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "forbidden" }, 403),
+      );
       await expect(client.getAllTopics()).rejects.toBeInstanceOf(APIError);
     });
 
@@ -347,7 +363,9 @@ describe("AlloraAPIClient Unit Tests", () => {
     it("rethrows ResponseTooLargeError during inference attach", async () => {
       mockFetch
         .mockResolvedValueOnce(jsonResponse(mockGatewayTopicsResponse))
-        .mockRejectedValueOnce(new ResponseTooLargeError(MAX_API_RESPONSE_BYTES));
+        .mockRejectedValueOnce(
+          new ResponseTooLargeError(MAX_API_RESPONSE_BYTES),
+        );
 
       await expect(client.getTopic(72)).rejects.toBeInstanceOf(
         ResponseTooLargeError,
@@ -363,7 +381,9 @@ describe("AlloraAPIClient Unit Tests", () => {
           return jsonResponse({ error: "boom" }, 500);
         });
 
-      await expect(client.getTopic(72, { signal: ac.signal })).rejects.toMatchObject({
+      await expect(
+        client.getTopic(72, { signal: ac.signal }),
+      ).rejects.toMatchObject({
         name: "AbortError",
       });
     });
@@ -379,7 +399,9 @@ describe("AlloraAPIClient Unit Tests", () => {
           );
         });
 
-      await expect(client.getTopic(72, { signal: ac.signal })).rejects.toMatchObject({
+      await expect(
+        client.getTopic(72, { signal: ac.signal }),
+      ).rejects.toMatchObject({
         name: "AbortError",
       });
     });
@@ -406,7 +428,6 @@ describe("AlloraAPIClient Unit Tests", () => {
 
       const inference = await client.getNetworkInference(72);
 
-      expect(inference.signature).toBe("0xabc");
       expect(inference.network_inference_normalized).toBe("0.00006678");
       expect(inference.network_inference).toBe("66781380725120668592");
       expect(inference.topic_id).toBe(72);
@@ -461,42 +482,156 @@ describe("AlloraAPIClient Unit Tests", () => {
       expect(ni.seconds_late).toBe(900);
     });
 
-    it("sends evm_chain_id when signatureFormat is provided", async () => {
-      mockFetch.mockResolvedValueOnce(jsonResponse(mockNetworkInference));
+    it("maps 404 to TopicNotFoundError (an APIError)", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "topic not found" }, 404),
+      );
+      const err = await client.getNetworkInference(9999).catch((e) => e);
+      expect(err).toBeInstanceOf(TopicNotFoundError);
+      expect(err).toBeInstanceOf(APIError);
+      expect(err).toMatchObject({ topicId: 9999, statusCode: 404 });
+    });
 
-      await client.getNetworkInference(72, SignatureFormat.ETHEREUM_SEPOLIA);
+    it("keeps 503 (unknown topic today) as plain APIError", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "inference not available" }, 503),
+      );
+      const err = await client.getNetworkInference(9999).catch((e) => e);
+      expect(err).toBeInstanceOf(APIError);
+      expect(err).not.toBeInstanceOf(TopicNotFoundError);
+      expect(err.statusCode).toBe(503);
+    });
+  });
 
+  describe("HTTP error mapping", () => {
+    it("401 → APIError", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "missing or invalid api key" }, 401),
+      );
+      const err = await client.getAllTopics().catch((e) => e);
+      expect(err.constructor).toBe(APIError);
+      expect(err).toMatchObject({
+        statusCode: 401,
+        apiMessage: "missing or invalid api key",
+      });
+    });
+
+    it("402 → InsufficientBalanceError", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse(
+          { error: "insufficient balance for historical access" },
+          402,
+        ),
+      );
+      const err = await client.getHistoricalInferences(1).catch((e) => e);
+      expect(err).toBeInstanceOf(InsufficientBalanceError);
+      expect(err).toBeInstanceOf(APIError);
+      expect(err).toMatchObject({
+        statusCode: 402,
+        apiMessage: "insufficient balance for historical access",
+      });
+    });
+
+    it("429 → RateLimitError with Retry-After seconds", async () => {
+      mockFetch.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "rate limit exceeded" }), {
+          status: 429,
+          headers: { "Retry-After": "7" },
+        }),
+      );
+      const err = await client.getNetworkInference(72).catch((e) => e);
+      expect(err).toBeInstanceOf(RateLimitError);
+      expect(err).toMatchObject({ statusCode: 429, retryAfterSeconds: 7 });
+    });
+
+    it("429 without Retry-After → retryAfterSeconds undefined", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "rate limit exceeded" }, 429),
+      );
+      const err = await client.getAllTopics().catch((e) => e);
+      expect(err).toBeInstanceOf(RateLimitError);
+      expect(err.retryAfterSeconds).toBeUndefined();
+    });
+
+    it("404 on topics list is plain APIError", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ error: "nope" }, 404));
+      const err = await client.getAllTopics().catch((e) => e);
+      expect(err.constructor).toBe(APIError);
+    });
+
+    it("500 → APIError", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ error: "boom" }, 500));
+      const err = await client.getNetworkInference(72).catch((e) => e);
+      expect(err.constructor).toBe(APIError);
+      expect(err.statusCode).toBe(500);
+    });
+  });
+
+  describe("getHistoricalInferences", () => {
+    it("returns the gateway page and sends no query by default", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse(mockHistoricalInferencesResponse),
+      );
+      const page = await client.getHistoricalInferences(72);
+      expect(page).toEqual(mockHistoricalInferencesResponse);
+      expect(page.pagination.next_cursor).toBe("1000");
+      expect(page.inferences[0].combined_value).toEqual(["0.00006678"]);
       expect(mockFetch).toHaveBeenCalledWith(
-        "https://gateway.test/testnet/inference/72?evm_chain_id=11155111",
+        "https://gateway.test/testnet/historical/inference/72",
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            Authorization: `Bearer ${TEST_KEY}`,
+          }),
+        }),
+      );
+    });
+
+    it("sends limit and cursor query params", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({
+          ...mockHistoricalInferencesResponse,
+          pagination: { limit: 2, next_cursor: null, rows_returned: 1 },
+        }),
+      );
+      const page = await client.getHistoricalInferences(72, {
+        limit: 2,
+        cursor: "1000",
+      });
+      expect(page.pagination.next_cursor).toBeNull();
+      expect(mockFetch).toHaveBeenCalledWith(
+        "https://gateway.test/testnet/historical/inference/72?limit=2&cursor=1000",
         expect.any(Object),
       );
     });
 
-    it("maps ETHEREUM_ALLORA_TESTNET to evm_chain_id=3448148188", async () => {
-      mockFetch.mockResolvedValueOnce(jsonResponse(mockNetworkInference));
-
-      await client.getNetworkInference(
-        72,
-        SignatureFormat.ETHEREUM_ALLORA_TESTNET,
+    it("rejects bad limit / cursor / topicID before fetching", async () => {
+      await expect(
+        client.getHistoricalInferences(72, { limit: 0 }),
+      ).rejects.toBeInstanceOf(ConfigError);
+      await expect(
+        client.getHistoricalInferences(72, { cursor: "abc" }),
+      ).rejects.toBeInstanceOf(ConfigError);
+      await expect(client.getHistoricalInferences(-1)).rejects.toBeInstanceOf(
+        ConfigError,
       );
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
 
-      expect(mockFetch).toHaveBeenCalledWith(
-        "https://gateway.test/testnet/inference/72?evm_chain_id=3448148188",
-        expect.any(Object),
+    it("rejects unexpected 200 shapes", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ inferences: [] }));
+      await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
+        AlloraAPIError,
       );
     });
 
-    it("accepts a raw chain id string", async () => {
-      mockFetch.mockResolvedValueOnce(jsonResponse(mockNetworkInference));
-
-      await client.getNetworkInference(72, "3448148188");
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        "https://gateway.test/testnet/inference/72?evm_chain_id=3448148188",
-        expect.any(Object),
+    it("maps 404 to TopicNotFoundError", async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ error: "invalid topic_id" }, 404),
+      );
+      await expect(client.getHistoricalInferences(72)).rejects.toBeInstanceOf(
+        TopicNotFoundError,
       );
     });
-
   });
 
   describe("response size guard", () => {
@@ -530,5 +665,4 @@ describe("AlloraAPIClient Unit Tests", () => {
       );
     });
   });
-
 });
