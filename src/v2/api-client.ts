@@ -9,6 +9,16 @@ import {
   TopicNotFoundError,
 } from "./errors";
 import {
+  computeBackoffSleepMs,
+  isIdempotent,
+  isRetryableStatus,
+  isTransientTransportError,
+  nextBackoffDelayMs,
+  ResolvedBackoff,
+  resolveBackoff,
+  sleepWithSignal,
+} from "./backoff";
+import {
   assertHistoricalInferences,
   assertNetworkInference,
   assertTopic,
@@ -44,6 +54,8 @@ export class AlloraAPIClient {
   private readonly baseAPIUrl: string;
   private readonly network: ChainSlug;
   private readonly timeoutMs: number | undefined;
+  /** Retry settings; `undefined` = retries off (default). */
+  private readonly backoff: ResolvedBackoff | undefined;
 
   constructor(config: AlloraAPIClientConfig) {
     if (!config || typeof config !== "object" || Array.isArray(config)) {
@@ -92,6 +104,8 @@ export class AlloraAPIClient {
     } else {
       this.timeoutMs = undefined;
     }
+
+    this.backoff = resolveBackoff(config.backoff);
 
     if (
       config.baseAPIUrl !== undefined &&
@@ -156,7 +170,8 @@ export class AlloraAPIClient {
   /**
    * Returns one topic from the catalog (`GET /{network}/topics`). The gateway
    * has no single-topic route, so this scans the catalog list (validating
-   * only the matching row). Makes exactly one HTTP request.
+   * only the matching row). Makes one logical request (a single HTTP GET by
+   * default, or up to 5 attempts when `backoff` is enabled).
    *
    * Rejection contract: invalid `topicID` → {@link ConfigError}; missing
    * catalog id → {@link TopicNotFoundError} (`APIError` subclass with
@@ -357,7 +372,14 @@ export class AlloraAPIClient {
     return u.href;
   }
 
-  private composeSignal(requestSignal?: AbortSignal): {
+  /**
+   * `attemptTimeoutMs` overrides the deadline for this attempt (the time
+   * left in the retry budget); the error still reports `timeoutMs`.
+   */
+  private composeSignal(
+    requestSignal?: AbortSignal,
+    attemptTimeoutMs?: number,
+  ): {
     signal?: AbortSignal;
     cleanup: () => void;
     abortReason: () => unknown;
@@ -387,7 +409,7 @@ export class AlloraAPIClient {
       const timeoutMs = this.timeoutMs;
       timer = setTimeout(() => {
         controller.abort(new TimeoutError(timeoutMs));
-      }, timeoutMs);
+      }, attemptTimeoutMs ?? timeoutMs);
     }
     return {
       signal: controller.signal,
@@ -403,6 +425,15 @@ export class AlloraAPIClient {
     };
   }
 
+  /**
+   * GET with optional retries (see `backoff` config). Mirrors the Go SDK's
+   * BackoffTransport loop; without `backoff` it is a single attempt.
+   *
+   * With `timeoutMs` set, it is a total budget across attempts and backoff
+   * waits (Go `http.Client.Timeout`; Python SDK): each attempt gets only the
+   * time left, and a wait that would end past the deadline is not started —
+   * the last error is returned instead.
+   */
   private async gatewayGet<T>(
     path: string,
     query?: Record<string, string>,
@@ -411,22 +442,101 @@ export class AlloraAPIClient {
     topicId?: number,
   ): Promise<T> {
     const url = this.gatewayURL(path, query);
-    const { signal, cleanup, abortReason } = this.composeSignal(requestSignal);
-    const throwIfAborted = () => {
-      if (signal?.aborted) {
-        throw this.normalizeAbortError(
-          abortReason() ?? new DOMException("Aborted", "AbortError"),
-          abortReason(),
-          true,
-        );
+    const method = "GET";
+    const bo = this.backoff;
+    const maxAttempts = bo ? bo.maxAttempts : 1;
+    let nextDelayMs = bo ? bo.baseDelayMs : 0;
+    const deadline =
+      bo && this.timeoutMs !== undefined
+        ? Date.now() + this.timeoutMs
+        : undefined;
+
+    for (let attempt = 0; ; attempt++) {
+      const r = await this.gatewayAttempt<T>(
+        url,
+        method,
+        requestSignal,
+        topicId,
+        deadline === undefined ? undefined : Math.max(1, deadline - Date.now()),
+      );
+      if (r.kind === "ok") {
+        return r.data;
       }
-    };
+      if (r.kind === "fatal" || r.error instanceof TimeoutError || !bo) {
+        throw r.error;
+      }
+      // A non-retryable status is returned as-is (Go checks this first).
+      if (r.kind === "http" && !isRetryableStatus(r.error.statusCode)) {
+        throw r.error;
+      }
+      // Caller cancelled: stop now.
+      if (requestSignal?.aborted) {
+        throw requestSignal.reason ?? new DOMException("Aborted", "AbortError");
+      }
+      if (r.kind === "transport" && !isTransientTransportError(r.error)) {
+        throw r.error;
+      }
+      if (!isIdempotent(method)) {
+        throw r.error;
+      }
+      // Last attempt: surface the same error as without retries.
+      if (attempt + 1 >= maxAttempts) {
+        throw r.error;
+      }
+      const retryAfterMs = r.kind === "http" ? r.retryAfterMs : undefined;
+      const sleepMs = computeBackoffSleepMs(nextDelayMs, retryAfterMs, bo);
+      // Total budget: never start a wait that would end at/past the deadline,
+      // and recheck after waking in case a timer stall exhausted the budget.
+      if (deadline !== undefined && Date.now() + sleepMs >= deadline) {
+        throw r.error;
+      }
+      await sleepWithSignal(sleepMs, requestSignal);
+      if (deadline !== undefined && Date.now() >= deadline) {
+        throw r.error;
+      }
+      nextDelayMs = nextBackoffDelayMs(nextDelayMs, bo);
+    }
+  }
+
+  /**
+   * One HTTP attempt. Outcomes:
+   * - `ok`: 200 with a JSON body;
+   * - `http`: non-200 mapped to an SDK error, plus any server retry delay;
+   * - `transport`: `fetch` itself rejected (network error, timeout, abort);
+   * - `fatal`: anything after the response arrived (body read, size cap,
+   *   bad JSON). Never retried, as in Go where the transport has already
+   *   returned the response.
+   */
+  private async gatewayAttempt<T>(
+    url: string,
+    method: string,
+    requestSignal: AbortSignal | undefined,
+    topicId: number | undefined,
+    attemptTimeoutMs: number | undefined,
+  ): Promise<
+    | { kind: "ok"; data: T }
+    | { kind: "http"; error: APIError; retryAfterMs: number | undefined }
+    | { kind: "transport"; error: unknown }
+    | { kind: "fatal"; error: unknown }
+  > {
+    const { signal, cleanup, abortReason } = this.composeSignal(
+      requestSignal,
+      attemptTimeoutMs,
+    );
+    const abortedError = () =>
+      this.normalizeAbortError(
+        abortReason() ?? new DOMException("Aborted", "AbortError"),
+        abortReason(),
+        true,
+      );
     try {
-      throwIfAborted();
+      if (signal?.aborted || abortReason() instanceof TimeoutError) {
+        return { kind: "fatal", error: abortedError() };
+      }
       let response: Response;
       try {
         response = await fetch(url, {
-          method: "GET",
+          method,
           headers: {
             Accept: "application/json",
             Authorization: `Bearer ${this.apiKey}`,
@@ -434,11 +544,14 @@ export class AlloraAPIClient {
           signal,
         });
       } catch (err) {
-        throw this.normalizeAbortError(err, abortReason(), signal?.aborted);
+        return {
+          kind: "transport",
+          error: this.normalizeAbortError(err, abortReason(), signal?.aborted),
+        };
       }
-      if (signal?.aborted) {
+      if (signal?.aborted || abortReason() instanceof TimeoutError) {
         void response.body?.cancel().catch(() => undefined);
-        throwIfAborted();
+        return { kind: "fatal", error: abortedError() };
       }
 
       // Do not trust content-length for size limits: under compression it is
@@ -449,21 +562,32 @@ export class AlloraAPIClient {
       try {
         bodyText = await this.readBodyLimited(response);
       } catch (err) {
-        throw this.normalizeAbortError(err, abortReason(), signal?.aborted);
+        return {
+          kind: "fatal",
+          error: this.normalizeAbortError(err, abortReason(), signal?.aborted),
+        };
       }
-      throwIfAborted();
+      if (signal?.aborted || abortReason() instanceof TimeoutError) {
+        return { kind: "fatal", error: abortedError() };
+      }
 
       if (response.status !== 200) {
-        throw this.httpError(response, bodyText, topicId);
+        return { kind: "http", ...this.httpError(response, bodyText, topicId) };
       }
 
       if (!bodyText) {
-        throw new AlloraAPIError("gateway returned empty response body");
+        return {
+          kind: "fatal",
+          error: new AlloraAPIError("gateway returned empty response body"),
+        };
       }
       try {
-        return JSON.parse(bodyText) as T;
+        return { kind: "ok", data: JSON.parse(bodyText) as T };
       } catch {
-        throw new AlloraAPIError("gateway response is not valid JSON");
+        return {
+          kind: "fatal",
+          error: new AlloraAPIError("gateway response is not valid JSON"),
+        };
       }
     } finally {
       // Keep timeout/external abort active through body read, not just headers.
@@ -471,11 +595,56 @@ export class AlloraAPIClient {
     }
   }
 
-  /** Map a non-200 gateway response onto the SDK error classes. */
+  /**
+   * Map a non-200 gateway response onto the SDK error classes, and report
+   * the server-requested retry delay (`Retry-After` header, else the body's
+   * `retry_after` seconds).
+   */
   private httpError(
     response: Response,
     body: string,
     topicId?: number,
+  ): { error: APIError; retryAfterMs: number | undefined } {
+    const headerMs = parseRetryAfterMs(response.headers.get("Retry-After"));
+    const bodySeconds =
+      headerMs === undefined ? this.bodyRetryAfterSeconds(body) : undefined;
+    const retryAfterSeconds =
+      headerMs !== undefined ? Math.ceil(headerMs / 1000) : bodySeconds;
+    const retryAfterMs =
+      headerMs !== undefined
+        ? headerMs
+        : bodySeconds !== undefined && Number.isFinite(bodySeconds * 1000)
+          ? bodySeconds * 1000
+          : undefined;
+    const error = this.httpErrorClass(
+      response,
+      body,
+      topicId,
+      retryAfterSeconds,
+    );
+    return { error, retryAfterMs };
+  }
+
+  private bodyRetryAfterSeconds(body: string): number | undefined {
+    try {
+      const v: unknown = JSON.parse(body);
+      if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+        const ra = (v as Record<string, unknown>).retry_after;
+        if (typeof ra === "number" && Number.isFinite(ra) && ra >= 0) {
+          return ra;
+        }
+      }
+    } catch {
+      // non-JSON body
+    }
+    return undefined;
+  }
+
+  private httpErrorClass(
+    response: Response,
+    body: string,
+    topicId?: number,
+    retryAfterSeconds?: number,
   ): APIError {
     // Gateway error body: {"error": "...", "code"?: "...", "retry_after"?: n}
     let parsed: Record<string, unknown> = {};
@@ -505,24 +674,8 @@ export class AlloraAPIClient {
           return new TopicNotFoundError(topicId, message, body, code);
         }
         return new APIError(response.status, message, body, code);
-      case 429: {
-        const retryAfterMs = parseRetryAfterMs(
-          response.headers.get("Retry-After"),
-        );
-        let retryAfter =
-          retryAfterMs !== undefined
-            ? Math.ceil(retryAfterMs / 1000)
-            : undefined;
-        if (
-          retryAfter === undefined &&
-          typeof parsed.retry_after === "number" &&
-          Number.isFinite(parsed.retry_after) &&
-          parsed.retry_after >= 0
-        ) {
-          retryAfter = parsed.retry_after;
-        }
-        return new RateLimitError(message, body, retryAfter, code);
-      }
+      case 429:
+        return new RateLimitError(message, body, retryAfterSeconds, code);
       default:
         return new APIError(response.status, message, body, code);
     }

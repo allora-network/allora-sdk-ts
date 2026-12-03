@@ -61,7 +61,31 @@ try {
 
 `getTopic(id)` returns one `Topic` from the topics list, or rejects with `TopicNotFoundError` if the id is not in it.
 
-Every request method takes an optional `{ signal }` (an `AbortSignal`) to cancel that call. The constructor also takes `timeoutMs` (per HTTP request) and `baseAPIUrl` (or the `ALLORA_API_BASE_URL` env var).
+Every request method takes an optional `{ signal }` (an `AbortSignal`) to cancel that call. The constructor also takes `timeoutMs` (per HTTP request by default, or the total call budget across attempts and waits when `backoff` is enabled) and `baseAPIUrl` (or the `ALLORA_API_BASE_URL` env var).
+
+### Retries
+
+Retries are off by default. Turn them on with `backoff`:
+
+```typescript
+import { AlloraAPIClient, DEFAULT_BACKOFF } from "@alloralabs/allora-sdk";
+
+// Defaults: { baseDelayMs: 1000, maxDelayMs: 30000, jitter: 0.1 }
+const client = new AlloraAPIClient({ apiKey, backoff: true, timeoutMs: 60000 });
+
+// Or override fields:
+// new AlloraAPIClient({ apiKey, backoff: { baseDelayMs: 500, maxDelayMs: 10000, jitter: 0.2 } });
+```
+
+These match the Go SDK's `WithBackoff` / `WithDefaultBackoff`:
+
+- A call makes at most 5 attempts.
+- It retries HTTP 408, 429 and 5xx, and transient network errors (connection refused or reset, socket closed, socket timeouts). It never retries 401, 402, 404 or other 4xx.
+- The delay starts at `baseDelayMs`, doubles each retry, is multiplied by `max(0, 1 + u * jitter)` (`u` uniform in `[-1, 1)`, negative `jitter` clamped to `0`), and is then capped at `maxDelayMs`.
+- A valid `Retry-After` header (or else the body's `retry_after`, including literal `0`) replaces the computed delay. It is jittered and can exceed `maxDelayMs`.
+- With `timeoutMs`, the whole call (all attempts and waits) must finish within `timeoutMs`. A wait that would end at or past the deadline is not started.
+- Aborting the call's `signal` stops retrying at once.
+- When retrying stops, the call rejects with the same error it would have without retries.
 
 ### Errors
 
