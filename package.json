@@ -1,6 +1,6 @@
 {
   "name": "@alloralabs/allora-sdk",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "packageManager": "yarn@1.22.22",
   "publishConfig": {
@@ -22,14 +22,26 @@
   },
   "main": "dist/src/v2/index.js",
   "types": "dist/src/v2/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "v2": [
+        "dist/src/v2/index.d.ts"
+      ]
+    }
+  },
   "files": [
     "/dist"
   ],
   "exports": {
     ".": {
+      "types": "./dist/src/v2/index.d.ts",
       "import": "./dist/src/v2/index.js",
-      "require": "./dist/src/v2/index.js",
-      "types": "./dist/src/v2/index.d.ts"
+      "require": "./dist/src/v2/index.js"
+    },
+    "./v2": {
+      "types": "./dist/src/v2/index.d.ts",
+      "import": "./dist/src/v2/index.js",
+      "require": "./dist/src/v2/index.js"
     }
   },
   "engines": {
