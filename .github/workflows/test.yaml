@@ -28,7 +28,7 @@ jobs:
       run: corepack enable && corepack prepare yarn@1.22.22 --activate
     
     - name: Install dependencies with yarn
-      run: yarn install
+      run: yarn install --ignore-scripts
 
     - name: Run unit tests
       if: matrix.test-type == 'unit'
